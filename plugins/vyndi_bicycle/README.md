@@ -26,8 +26,13 @@ The pure Rust crate at `crates/vyndi_geometry_engine` owns the current geometry-
 
 ```text
 VY_STATUS
-VY_FRAME_NEW <XS|S|M|L|XL>
-VY_FRAME_EDIT FIELD=VALUE [FIELD=VALUE ...]
+VY_NEW_XS
+VY_NEW_S
+VY_NEW_M
+VY_NEW_L
+VY_NEW_XL
+VY_FRAME_NEW <XS|S|M|L|XL>   # use literal-input mode when typing this form
+VY_FRAME_EDIT FIELD=VALUE [FIELD=VALUE ...]   # use literal-input mode
 VY_GEOMETRY [XS|S|M|L|XL]
 VY_WHEEL_ENVELOPE
 VY_CLEARANCE_CHECK
@@ -57,3 +62,21 @@ From `plugins/vyndi_bicycle`:
 cargo test --workspace
 cargo build --release
 ```
+
+
+### OpenCADStudio command-line note
+
+In normal CAD command mode, **Space submits the current command**. Therefore commands that contain arguments must either be launched from a ribbon tool/programmatic dispatch or entered in OpenCADStudio literal-input mode.
+
+Examples:
+
+```text
+VY_NEW_M
+VY_GEOMETRY
+VY_FRAME_VALIDATE
+>VY_FRAME_NEW M
+>VY_FRAME_EDIT STACK=560 REACH=390
+>VY_GEOMETRY XS
+```
+
+The leading `>` keeps spaces literal until Enter is pressed.
