@@ -542,6 +542,199 @@ impl MeshDefinition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaterialStrengths {
+    pub xt_mpa: f64,
+    pub xc_mpa: f64,
+    pub yt_mpa: f64,
+    pub yc_mpa: f64,
+    pub s12_mpa: f64,
+}
+
+impl MaterialStrengths {
+    fn validate(self) -> Result<Self, CaeError> {
+        for (name, value) in [
+            ("Xt", self.xt_mpa),
+            ("Xc", self.xc_mpa),
+            ("Yt", self.yt_mpa),
+            ("Yc", self.yc_mpa),
+            ("S12", self.s12_mpa),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(CaeError::InvalidFailureInput(format!(
+                    "{name} must be finite and greater than zero"
+                )));
+            }
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FailureStressState {
+    pub sigma1_mpa: f64,
+    pub sigma2_mpa: f64,
+    pub tau12_mpa: f64,
+}
+
+impl FailureStressState {
+    fn validate(self) -> Result<Self, CaeError> {
+        if [self.sigma1_mpa, self.sigma2_mpa, self.tau12_mpa]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            Ok(self)
+        } else {
+            Err(CaeError::InvalidFailureInput(
+                "stress state must contain only finite values".into(),
+            ))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TsaiWuResult {
+    pub failure_index: f64,
+    pub strength_ratio: f64,
+    pub f12: f64,
+}
+
+pub fn tsai_wu_f12_bounds(strengths: MaterialStrengths) -> Result<[f64; 3], CaeError> {
+    let s = strengths.validate()?;
+    let f11 = 1.0 / (s.xt_mpa * s.xc_mpa);
+    let f22 = 1.0 / (s.yt_mpa * s.yc_mpa);
+    let bound = 0.5 * (f11 * f22).sqrt();
+    Ok([-bound, 0.0, bound])
+}
+
+/// Signed plane-stress Tsai-Wu screening with the positive strength-ratio root.
+/// The strength ratio solves a*R^2 + b*R - 1 = 0 and is not approximated by 1/FI.
+pub fn tsai_wu(
+    stress: FailureStressState,
+    strengths: MaterialStrengths,
+    f12: f64,
+) -> Result<TsaiWuResult, CaeError> {
+    let s = strengths.validate()?;
+    let q = stress.validate()?;
+    if !f12.is_finite() {
+        return Err(CaeError::InvalidFailureInput("F12 must be finite".into()));
+    }
+
+    let f1 = 1.0 / s.xt_mpa - 1.0 / s.xc_mpa;
+    let f2 = 1.0 / s.yt_mpa - 1.0 / s.yc_mpa;
+    let f11 = 1.0 / (s.xt_mpa * s.xc_mpa);
+    let f22 = 1.0 / (s.yt_mpa * s.yc_mpa);
+    let f66 = 1.0 / (s.s12_mpa * s.s12_mpa);
+
+    let a = f11 * q.sigma1_mpa.powi(2)
+        + f22 * q.sigma2_mpa.powi(2)
+        + 2.0 * f12 * q.sigma1_mpa * q.sigma2_mpa
+        + f66 * q.tau12_mpa.powi(2);
+    let b = f1 * q.sigma1_mpa + f2 * q.sigma2_mpa;
+    let fi = a + b;
+
+    let strength_ratio = if a.abs() <= 1.0e-18 {
+        if b.abs() <= 1.0e-18 {
+            f64::INFINITY
+        } else {
+            let r = 1.0 / b;
+            if r > 0.0 {
+                r
+            } else {
+                return Err(CaeError::InvalidFailureInput(
+                    "Tsai-Wu strength-ratio equation has no positive root".into(),
+                ));
+            }
+        }
+    } else {
+        let discriminant = b * b + 4.0 * a;
+        if discriminant < 0.0 {
+            return Err(CaeError::InvalidFailureInput(
+                "Tsai-Wu strength-ratio discriminant is negative".into(),
+            ));
+        }
+        let sqrt_d = discriminant.sqrt();
+        let r1 = (-b + sqrt_d) / (2.0 * a);
+        let r2 = (-b - sqrt_d) / (2.0 * a);
+        [r1, r2]
+            .into_iter()
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .fold(f64::INFINITY, f64::min)
+    };
+
+    if !strength_ratio.is_finite() && !(a.abs() <= 1.0e-18 && b.abs() <= 1.0e-18) {
+        return Err(CaeError::InvalidFailureInput(
+            "Tsai-Wu strength-ratio equation has no positive finite root".into(),
+        ));
+    }
+
+    Ok(TsaiWuResult { failure_index: fi, strength_ratio, f12 })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashinMode {
+    FibreTension,
+    FibreCompression,
+    MatrixTension,
+    MatrixCompression,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HashinResult {
+    pub fibre_tension: f64,
+    pub fibre_compression: f64,
+    pub matrix_tension: f64,
+    pub matrix_compression: f64,
+    pub governing_mode: HashinMode,
+    pub governing_index: f64,
+}
+
+/// Plane-stress Hashin initiation screening for sigma1, sigma2 and tau12.
+pub fn hashin_plane_stress(
+    stress: FailureStressState,
+    strengths: MaterialStrengths,
+) -> Result<HashinResult, CaeError> {
+    let s = strengths.validate()?;
+    let q = stress.validate()?;
+
+    let fibre_tension = if q.sigma1_mpa >= 0.0 {
+        (q.sigma1_mpa / s.xt_mpa).powi(2) + (q.tau12_mpa / s.s12_mpa).powi(2)
+    } else { 0.0 };
+    let fibre_compression = if q.sigma1_mpa < 0.0 {
+        (q.sigma1_mpa / s.xc_mpa).powi(2)
+    } else { 0.0 };
+    let matrix_tension = if q.sigma2_mpa >= 0.0 {
+        (q.sigma2_mpa / s.yt_mpa).powi(2) + (q.tau12_mpa / s.s12_mpa).powi(2)
+    } else { 0.0 };
+    let matrix_compression = if q.sigma2_mpa < 0.0 {
+        let term = q.sigma2_mpa / (2.0 * s.s12_mpa);
+        let linear = ((s.yc_mpa / (2.0 * s.s12_mpa)).powi(2) - 1.0)
+            * (q.sigma2_mpa / s.yc_mpa);
+        term.powi(2) + linear + (q.tau12_mpa / s.s12_mpa).powi(2)
+    } else { 0.0 };
+
+    let candidates = [
+        (HashinMode::FibreTension, fibre_tension),
+        (HashinMode::FibreCompression, fibre_compression),
+        (HashinMode::MatrixTension, matrix_tension),
+        (HashinMode::MatrixCompression, matrix_compression),
+    ];
+    let (mode, governing_index) = candidates
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((HashinMode::None, 0.0));
+    let governing_mode = if governing_index <= 0.0 { HashinMode::None } else { mode };
+
+    Ok(HashinResult {
+        fibre_tension,
+        fibre_compression,
+        matrix_tension,
+        matrix_compression,
+        governing_mode,
+        governing_index,
+    })
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureCriterion {
     TsaiWu,
@@ -847,6 +1040,7 @@ pub enum CaeError {
     InvalidMesh(String),
     InvalidEvidence(String),
     InvalidTransition(String),
+    InvalidFailureInput(String),
 }
 
 impl fmt::Display for CaeError {
@@ -856,7 +1050,8 @@ impl fmt::Display for CaeError {
             | Self::InvalidLaminate(message)
             | Self::InvalidMesh(message)
             | Self::InvalidEvidence(message)
-            | Self::InvalidTransition(message) => f.write_str(message),
+            | Self::InvalidTransition(message)
+            | Self::InvalidFailureInput(message) => f.write_str(message),
         }
     }
 }
