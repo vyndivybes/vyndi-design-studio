@@ -11,6 +11,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
+use vyndi_cae_engine::{AnalysisCase, AnalysisRequest, LoadCaseKind, MaterialCard, MaterialIdentity};
 use vyndi_geometry_engine::{
     fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
     DomainError, FrameGeometry, FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
@@ -19,7 +20,7 @@ use vyndi_geometry_engine::{
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.4.0",
+    version: "0.5.0",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
@@ -74,6 +75,35 @@ impl CadModule for VyndiModule {
                             label: "Draw Frame",
                             icon: IconKind::Glyph("F"),
                             event: ModuleEvent::Command("VY_DRAW_FRAME".to_string()),
+                        }),
+                    ],
+                },
+                RibbonGroup {
+                    title: "CAE / FEA",
+                    tools: vec![
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_CAE_STATUS",
+                            label: "CAE Status",
+                            icon: IconKind::Glyph("A"),
+                            event: ModuleEvent::Command("VY_CAE_STATUS".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_FEA_CASES",
+                            label: "FEA Cases",
+                            icon: IconKind::Glyph("L"),
+                            event: ModuleEvent::Command("VY_FEA_CASES".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_CAE_VALIDATE",
+                            label: "CAE Validate",
+                            icon: IconKind::Glyph("Q"),
+                            event: ModuleEvent::Command("VY_CAE_VALIDATE".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_FAILURE_CRITERIA",
+                            label: "Failure",
+                            icon: IconKind::Glyph("F"),
+                            event: ModuleEvent::Command("VY_FAILURE_CRITERIA".to_string()),
                         }),
                     ],
                 },
@@ -162,6 +192,55 @@ impl CommandReply {
             message: message.into(),
         }
     }
+}
+
+/// Execute one solver-neutral CAE/FEA inspection command.
+///
+/// CAE commands intentionally report blocked readiness until governed material,
+/// laminate, mesh, load and boundary-condition inputs are supplied.
+pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<CommandReply> {
+    let name = cmd.trim().to_ascii_uppercase();
+
+    let reply = match name.as_str() {
+        "VY_CAE_STATUS" => {
+            let material = MaterialCard::new(MaterialIdentity {
+                id: "TORAY_T700S_PROTOTYPE".into(),
+                supplier: "Toray".into(),
+                designation: "T700S".into(),
+                revision: "UNFROZEN".into(),
+            });
+            let material_readiness = material.solver_readiness();
+            CommandReply::info(format!(
+                "CAE foundation ready | NOT_SOLVER_READY | geometry={} | material=UNFROZEN missing_properties={} | laminate=UNDEFINED | mesh=UNDEFINED | loads=PENDING_AUTHORITY | boundary_conditions=PENDING_AUTHORITY | solver=UNSELECTED",
+                geometry_revision,
+                material_readiness.missing.len()
+            ))
+        }
+        "VY_FEA_CASES" => {
+            let cases = AnalysisCase::standard_registry()
+                .into_iter()
+                .map(|case| format!("{}:PENDING_AUTHORITY", case.id))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            CommandReply::output(format!("FEA case registry | {cases}"))
+        }
+        "VY_CAE_VALIDATE" => {
+            let request = AnalysisRequest::new(geometry_revision, LoadCaseKind::HeadTubeBraking);
+            let readiness = request.solver_readiness();
+            CommandReply::info(format!(
+                "NOT_SOLVER_READY | blockers=[{}] | no solver execution permitted",
+                readiness.missing.join("; ")
+            ))
+        }
+        "VY_FAILURE_CRITERIA" => CommandReply::output(
+            "Composite failure criteria available | Tsai-Wu | Hashin | Max Stress | criterion execution requires qualified material allowables and solver results"
+        ),
+        _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" => {
+            CommandReply::error(format!("unknown VYNDI CAE command '{}'", cmd.trim()))
+        }
+        _ => return None,
+    };
+    Some(reply)
 }
 
 /// Execute one VYNDI command against the per-plugin working frame session.
@@ -487,6 +566,15 @@ impl BuiltinPlugin for VyndiPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        if let Some(reply) = execute_cae_command(cmd, GEOMETRY_AUTHORITY_REV) {
+            match reply.level {
+                CommandLevel::Info => host.push_info(&reply.message),
+                CommandLevel::Output => host.push_output(&reply.message),
+                CommandLevel::Error => host.push_error(&reply.message),
+            }
+            return true;
+        }
+
         if cmd.trim().eq_ignore_ascii_case("VY_DRAW_FRAME") {
             let (size, geometry) = {
                 let session = match self.session.lock() {
