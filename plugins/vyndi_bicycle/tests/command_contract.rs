@@ -84,3 +84,14 @@ fn unrelated_commands_are_not_claimed() {
     let mut session = FrameSession::default();
     assert!(execute_vyndi_command(&mut session, "LINE").is_none());
 }
+
+
+#[test]
+fn no_space_size_aliases_work_from_the_normal_cad_command_line() {
+    let mut session = FrameSession::default();
+
+    let reply = execute_vyndi_command(&mut session, "VY_NEW_M").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert_eq!(session.current().unwrap().size, FrameSize::M);
+}
