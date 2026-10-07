@@ -1,0 +1,8 @@
+[package]
+name = "vyndi_geometry_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust VYNDI bicycle geometry authority and working-design engine."
+license = "GPL-3.0-only"
+
+[dependencies]
