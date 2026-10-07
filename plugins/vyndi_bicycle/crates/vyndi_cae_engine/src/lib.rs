@@ -1010,11 +1010,19 @@ impl CalculixAdapter {
             deck.push_str(&format!("{:.9}\n", material.g23_mpa));
         }
 
+        for (index, ply) in case.composite_plies.iter().enumerate() {
+            let orientation = format!("PLY_OR_{:03}", index + 1);
+            deck.push_str(&format!("*ORIENTATION, NAME={orientation}, SYSTEM=RECTANGULAR\n"));
+            deck.push_str("1.0, 0.0, 0.0, 0.0, 1.0, 0.0\n");
+            deck.push_str(&format!("3, {:.9}\n", ply.orientation_deg));
+        }
+
         deck.push_str("*SHELL SECTION, ELSET=FRAME, COMPOSITE\n");
-        for ply in &case.composite_plies {
+        for (index, ply) in case.composite_plies.iter().enumerate() {
+            let orientation = format!("PLY_OR_{:03}", index + 1);
             deck.push_str(&format!(
-                "{:.9}, {:.9}, {}\n",
-                ply.thickness_mm, ply.orientation_deg, ply.material_name
+                "{:.9}, , {}, {}\n",
+                ply.thickness_mm, ply.material_name, orientation
             ));
         }
 
