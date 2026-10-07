@@ -561,6 +561,72 @@ impl SolverIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalysisLifecycleState {
+    Draft,
+    SolvedUnvalidated,
+    Validated,
+    Released,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisLifecycle {
+    state: AnalysisLifecycleState,
+}
+
+impl Default for AnalysisLifecycle {
+    fn default() -> Self {
+        Self {
+            state: AnalysisLifecycleState::Draft,
+        }
+    }
+}
+
+impl AnalysisLifecycle {
+    pub fn state(&self) -> AnalysisLifecycleState {
+        self.state
+    }
+
+    pub fn mark_solved(&mut self) -> Result<(), CaeError> {
+        match self.state {
+            AnalysisLifecycleState::Draft => {
+                self.state = AnalysisLifecycleState::SolvedUnvalidated;
+                Ok(())
+            }
+            other => Err(CaeError::InvalidTransition(format!(
+                "cannot mark solved from state {other:?}"
+            ))),
+        }
+    }
+
+    pub fn validate(&mut self, evidence: &AnalysisEvidence) -> Result<(), CaeError> {
+        if self.state != AnalysisLifecycleState::SolvedUnvalidated {
+            return Err(CaeError::InvalidTransition(
+                "validation requires SOLVED_UNVALIDATED state".into(),
+            ));
+        }
+        let missing = evidence.missing_provenance();
+        if !missing.is_empty() {
+            return Err(CaeError::InvalidEvidence(format!(
+                "analysis evidence incomplete: {}",
+                missing.join("; ")
+            )));
+        }
+        self.state = AnalysisLifecycleState::Validated;
+        Ok(())
+    }
+
+    pub fn release(&mut self) -> Result<(), CaeError> {
+        if self.state != AnalysisLifecycleState::Validated {
+            return Err(CaeError::InvalidTransition(
+                "release requires VALIDATED state".into(),
+            ));
+        }
+        self.state = AnalysisLifecycleState::Released;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultQualification {
     Unqualified,
     EvidenceComplete,
@@ -639,6 +705,7 @@ pub enum CaeError {
     InvalidLaminate(String),
     InvalidMesh(String),
     InvalidEvidence(String),
+    InvalidTransition(String),
 }
 
 impl fmt::Display for CaeError {
@@ -647,7 +714,8 @@ impl fmt::Display for CaeError {
             Self::InvalidProperty(message)
             | Self::InvalidLaminate(message)
             | Self::InvalidMesh(message)
-            | Self::InvalidEvidence(message) => f.write_str(message),
+            | Self::InvalidEvidence(message)
+            | Self::InvalidTransition(message) => f.write_str(message),
         }
     }
 }
