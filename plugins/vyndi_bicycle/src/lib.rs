@@ -399,6 +399,7 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
                             "New VYNDI {} working frame created on active development authority {} (fit baseline {}) | {}",
                             size,
                             GEOMETRY_AUTHORITY_REV,
+                            FROZEN_GEOMETRY_BASELINE_REV,
                             format_geometry(&design.working)
                         ))
                     }
