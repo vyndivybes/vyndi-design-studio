@@ -1,14 +1,17 @@
 [package]
 name = "vyndi-bicycle"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "VYNDI bicycle engineering add-on for OpenCADStudio."
 license = "GPL-3.0-only"
 
 [workspace]
+members = ["crates/vyndi_geometry_engine"]
+resolver = "2"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ocs_plugin_api = { path = "../../crates/ocs_plugin_api", features = ["host"] }
+vyndi_geometry_engine = { path = "crates/vyndi_geometry_engine" }
