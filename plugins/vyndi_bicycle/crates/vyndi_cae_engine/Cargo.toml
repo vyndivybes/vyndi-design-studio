@@ -1,0 +1,8 @@
+[package]
+name = "vyndi_cae_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Solver-neutral governed CAE contracts for VYNDI bicycle engineering."
+license = "GPL-3.0-only"
+
+[dependencies]
