@@ -344,6 +344,69 @@ impl AnalysisRequest {
     }
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolverBackendKind {
+    Calculix,
+    Nastran,
+    Abaqus,
+    Ansys,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverRunRequest {
+    pub case_id: String,
+    pub working_directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverDeck {
+    pub backend: SolverBackendKind,
+    pub input_name: String,
+    pub input_text: String,
+    pub input_hash: String,
+}
+
+impl SolverDeck {
+    pub fn validated(
+        backend: SolverBackendKind,
+        input_name: impl Into<String>,
+        input_text: impl Into<String>,
+        input_hash: impl Into<String>,
+    ) -> Result<Self, CaeError> {
+        let deck = Self {
+            backend,
+            input_name: input_name.into(),
+            input_text: input_text.into(),
+            input_hash: input_hash.into(),
+        };
+        if deck.input_name.trim().is_empty() {
+            return Err(CaeError::InvalidEvidence("solver input name is required".into()));
+        }
+        if deck.input_text.trim().is_empty() {
+            return Err(CaeError::InvalidEvidence("solver input text is required".into()));
+        }
+        if deck.input_hash.trim().is_empty() {
+            return Err(CaeError::InvalidEvidence("solver input hash is required".into()));
+        }
+        Ok(deck)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolverRunStatus {
+    Completed,
+    Failed,
+    Refused,
+}
+
+pub trait SolverAdapter {
+    fn backend(&self) -> SolverBackendKind;
+    fn prepare(&self, request: &SolverRunRequest) -> Result<SolverDeck, String>;
+    fn run(&self, deck: &SolverDeck) -> Result<SolverRunStatus, String>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolverIdentity {
     pub name: String,
