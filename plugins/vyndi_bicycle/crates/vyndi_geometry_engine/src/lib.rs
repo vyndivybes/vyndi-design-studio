@@ -219,6 +219,108 @@ pub fn reference_skeleton(g: &FrameGeometry) -> Result<ReferenceSkeleton, Domain
     })
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GovernanceStatus {
+    Governed,
+    PendingAuthority,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameMemberKind {
+    SeatTubeAxis,
+    TopTubeDatum,
+    DownTube,
+    HeadTube,
+    Chainstay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameMember {
+    pub kind: FrameMemberKind,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub status: GovernanceStatus,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameCenterlineStudy {
+    pub members: Vec<FrameMember>,
+    pub ett_seat_point: [f64; 3],
+    pub seat_axis_at_stack: [f64; 3],
+    pub ett_sta_closure_residual_mm: f64,
+    pub seatstay: Option<FrameMember>,
+    pub seatstay_status: GovernanceStatus,
+    pub front_axle: Option<[f64; 3]>,
+}
+
+/// Build a governed frame-centerline study without forcing incompatible
+/// geometry datums to close.
+///
+/// ETT and STA are preserved independently. Their signed X residual at the
+/// stack plane is reported for audit instead of silently moving either datum.
+/// The DSS+ seatstay is withheld until its drop/junction authority is frozen.
+pub fn frame_centerline_study(
+    g: &FrameGeometry,
+) -> Result<FrameCenterlineStudy, DomainError> {
+    let reference = reference_skeleton(g)?;
+    let seat_axis_at_stack = reference
+        .segments
+        .iter()
+        .find(|s| s.kind == ReferenceKind::SeatTubeAxis)
+        .map(|s| s.end)
+        .ok_or_else(|| {
+            DomainError::InvalidReferenceGeometry(
+                "seat-tube axis reference is unavailable".to_string(),
+            )
+        })?;
+    let ett_seat_point = [g.reach_mm - g.effective_top_tube_mm, g.stack_mm, 0.0];
+    let closure = ett_seat_point[0] - seat_axis_at_stack[0];
+
+    let members = vec![
+        FrameMember {
+            kind: FrameMemberKind::SeatTubeAxis,
+            start: reference.bb_center,
+            end: seat_axis_at_stack,
+            status: GovernanceStatus::Governed,
+        },
+        FrameMember {
+            kind: FrameMemberKind::TopTubeDatum,
+            start: ett_seat_point,
+            end: reference.head_tube_top,
+            status: GovernanceStatus::Governed,
+        },
+        FrameMember {
+            kind: FrameMemberKind::DownTube,
+            start: reference.bb_center,
+            end: reference.head_tube_bottom,
+            status: GovernanceStatus::Governed,
+        },
+        FrameMember {
+            kind: FrameMemberKind::HeadTube,
+            start: reference.head_tube_top,
+            end: reference.head_tube_bottom,
+            status: GovernanceStatus::Governed,
+        },
+        FrameMember {
+            kind: FrameMemberKind::Chainstay,
+            start: reference.bb_center,
+            end: reference.rear_axle,
+            status: GovernanceStatus::Governed,
+        },
+    ];
+
+    Ok(FrameCenterlineStudy {
+        members,
+        ett_seat_point,
+        seat_axis_at_stack,
+        ett_sta_closure_residual_mm: closure,
+        seatstay: None,
+        seatstay_status: GovernanceStatus::PendingAuthority,
+        front_axle: None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeometryField {
     Stack,
