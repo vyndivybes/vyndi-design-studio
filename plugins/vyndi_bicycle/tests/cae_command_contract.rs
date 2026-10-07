@@ -7,7 +7,9 @@ fn cae_status_is_truthful_about_unqualified_inputs() {
 
     assert_eq!(reply.level, CommandLevel::Info);
     assert!(reply.message.contains("NOT_SOLVER_READY"));
-    assert!(reply.message.contains("material=UNFROZEN"));
+    assert!(reply.message.contains("material=T700S:SUPPLIER_REFERENCE"));
+    assert!(reply.message.contains("known=5"));
+    assert!(reply.message.contains("missing=4"));
     assert!(reply.message.contains("laminate=UNDEFINED"));
     assert!(reply.message.contains("mesh=UNDEFINED"));
 }
