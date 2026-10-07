@@ -922,6 +922,245 @@ pub trait SolverAdapter {
     fn run(&self, deck: &SolverDeck) -> Result<SolverRunStatus, String>;
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalculixOrthotropicMaterial {
+    pub name: String,
+    pub e1_mpa: f64,
+    pub e2_mpa: f64,
+    pub e3_mpa: f64,
+    pub nu12: f64,
+    pub nu13: f64,
+    pub nu23: f64,
+    pub g12_mpa: f64,
+    pub g13_mpa: f64,
+    pub g23_mpa: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalculixCompositePly {
+    pub thickness_mm: f64,
+    pub material_name: String,
+    pub orientation_deg: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalculixConstraint {
+    pub node_set: String,
+    pub nodes: Vec<u32>,
+    pub first_dof: u8,
+    pub last_dof: u8,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalculixLoad {
+    pub node_set: String,
+    pub nodes: Vec<u32>,
+    pub dof: u8,
+    pub magnitude: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalculixCase {
+    pub case_id: String,
+    pub heading: String,
+    pub nodes: Vec<(u32, [f64; 3])>,
+    pub shell_elements: Vec<(u32, [u32; 8])>,
+    pub materials: Vec<CalculixOrthotropicMaterial>,
+    pub composite_plies: Vec<CalculixCompositePly>,
+    pub constraints: Vec<CalculixConstraint>,
+    pub loads: Vec<CalculixLoad>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CalculixAdapter;
+
+impl CalculixAdapter {
+    pub fn prepare_case(
+        &self,
+        request: &SolverRunRequest,
+        case: &CalculixCase,
+    ) -> Result<SolverDeck, String> {
+        validate_calculix_case(request, case)?;
+
+        let mut deck = String::new();
+        deck.push_str("*HEADING\n");
+        deck.push_str(&format!("{} | {}\n", case.case_id, case.heading));
+        deck.push_str("*NODE\n");
+        for (id, xyz) in &case.nodes {
+            deck.push_str(&format!("{id}, {:.9}, {:.9}, {:.9}\n", xyz[0], xyz[1], xyz[2]));
+        }
+        deck.push_str("*ELEMENT, TYPE=S8R, ELSET=FRAME\n");
+        for (id, n) in &case.shell_elements {
+            deck.push_str(&format!(
+                "{id}, {}, {}, {}, {}, {}, {}, {}, {}\n",
+                n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]
+            ));
+        }
+
+        for material in &case.materials {
+            deck.push_str(&format!("*MATERIAL, NAME={}\n", material.name));
+            deck.push_str("*ELASTIC, TYPE=ENGINEERING CONSTANTS\n");
+            deck.push_str(&format!(
+                "{:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}\n",
+                material.e1_mpa, material.e2_mpa, material.e3_mpa,
+                material.nu12, material.nu13, material.nu23,
+                material.g12_mpa, material.g13_mpa
+            ));
+            deck.push_str(&format!("{:.9}\n", material.g23_mpa));
+        }
+
+        deck.push_str("*SHELL SECTION, ELSET=FRAME, COMPOSITE\n");
+        for ply in &case.composite_plies {
+            deck.push_str(&format!(
+                "{:.9}, {:.9}, {}\n",
+                ply.thickness_mm, ply.orientation_deg, ply.material_name
+            ));
+        }
+
+        for constraint in &case.constraints {
+            append_nset(&mut deck, &constraint.node_set, &constraint.nodes);
+        }
+        for load in &case.loads {
+            append_nset(&mut deck, &load.node_set, &load.nodes);
+        }
+
+        deck.push_str("*STEP\n*STATIC\n");
+        deck.push_str("*BOUNDARY\n");
+        for bc in &case.constraints {
+            deck.push_str(&format!(
+                "{}, {}, {}, {:.9}\n", bc.node_set, bc.first_dof, bc.last_dof, bc.value
+            ));
+        }
+        deck.push_str("*CLOAD\n");
+        for load in &case.loads {
+            deck.push_str(&format!(
+                "{}, {}, {:.9}\n", load.node_set, load.dof, load.magnitude
+            ));
+        }
+        deck.push_str("*NODE FILE\nU\n*EL FILE\nS,E\n*END STEP\n");
+
+        let hash = stable_fnv1a64(deck.as_bytes());
+        SolverDeck::validated(
+            SolverBackendKind::Calculix,
+            format!("{}.inp", case.case_id),
+            deck,
+            hash,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+impl SolverAdapter for CalculixAdapter {
+    fn backend(&self) -> SolverBackendKind {
+        SolverBackendKind::Calculix
+    }
+
+    fn prepare(&self, _request: &SolverRunRequest) -> Result<SolverDeck, String> {
+        Err("CalculiX preparation requires a governed CalculixCase; use prepare_case".into())
+    }
+
+    fn run(&self, _deck: &SolverDeck) -> Result<SolverRunStatus, String> {
+        Err("CalculiX execution requires an explicit executable and working directory".into())
+    }
+}
+
+pub fn execute_calculix(
+    executable: &std::path::Path,
+    working_directory: &std::path::Path,
+    deck: &SolverDeck,
+) -> Result<SolverRunStatus, String> {
+    if deck.backend != SolverBackendKind::Calculix {
+        return Err("solver deck is not a CalculiX deck".into());
+    }
+    std::fs::create_dir_all(working_directory).map_err(|e| e.to_string())?;
+    let input_path = working_directory.join(&deck.input_name);
+    std::fs::write(&input_path, &deck.input_text).map_err(|e| e.to_string())?;
+    let job = input_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "invalid CalculiX input filename".to_string())?;
+    let status = std::process::Command::new(executable)
+        .arg(job)
+        .current_dir(working_directory)
+        .status()
+        .map_err(|e| e.to_string())?;
+    Ok(if status.success() { SolverRunStatus::Completed } else { SolverRunStatus::Failed })
+}
+
+fn append_nset(deck: &mut String, name: &str, nodes: &[u32]) {
+    deck.push_str(&format!("*NSET, NSET={name}\n"));
+    for chunk in nodes.chunks(16) {
+        let line = chunk.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+        deck.push_str(&line);
+        deck.push('\n');
+    }
+}
+
+fn validate_calculix_case(request: &SolverRunRequest, case: &CalculixCase) -> Result<(), String> {
+    if request.case_id.trim().is_empty() || case.case_id.trim().is_empty() {
+        return Err("CalculiX case id is required".into());
+    }
+    if request.case_id != case.case_id {
+        return Err("solver request case id does not match CalculiX case".into());
+    }
+    if case.nodes.len() < 8 || case.shell_elements.is_empty() {
+        return Err("CalculiX composite shell case requires S8R mesh nodes and elements".into());
+    }
+    if case.materials.is_empty() {
+        return Err("CalculiX case requires at least one orthotropic material".into());
+    }
+    if case.composite_plies.is_empty() {
+        return Err("CalculiX composite shell case requires at least one ply".into());
+    }
+    if case.constraints.is_empty() {
+        return Err("CalculiX case requires governed boundary constraints".into());
+    }
+    if case.loads.is_empty() {
+        return Err("CalculiX case requires governed loads".into());
+    }
+    let material_names: BTreeSet<_> = case.materials.iter().map(|m| m.name.as_str()).collect();
+    for material in &case.materials {
+        let values = [
+            material.e1_mpa, material.e2_mpa, material.e3_mpa, material.g12_mpa,
+            material.g13_mpa, material.g23_mpa,
+        ];
+        if material.name.trim().is_empty() || values.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            return Err("CalculiX orthotropic material contains invalid modulus data".into());
+        }
+        if [material.nu12, material.nu13, material.nu23].iter().any(|v| !v.is_finite()) {
+            return Err("CalculiX orthotropic material contains invalid Poisson ratio".into());
+        }
+    }
+    for ply in &case.composite_plies {
+        if !ply.thickness_mm.is_finite() || ply.thickness_mm <= 0.0 || !ply.orientation_deg.is_finite() {
+            return Err("CalculiX composite ply contains invalid thickness or orientation".into());
+        }
+        if !material_names.contains(ply.material_name.as_str()) {
+            return Err(format!("CalculiX ply references unknown material {}", ply.material_name));
+        }
+    }
+    for bc in &case.constraints {
+        if bc.node_set.trim().is_empty() || bc.nodes.is_empty() || bc.first_dof == 0 || bc.last_dof < bc.first_dof || bc.last_dof > 6 || !bc.value.is_finite() {
+            return Err("CalculiX boundary constraint is invalid".into());
+        }
+    }
+    for load in &case.loads {
+        if load.node_set.trim().is_empty() || load.nodes.is_empty() || load.dof == 0 || load.dof > 6 || !load.magnitude.is_finite() {
+            return Err("CalculiX load is invalid".into());
+        }
+    }
+    Ok(())
+}
+
+fn stable_fnv1a64(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("fnv1a64:{hash:016x}")
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolverIdentity {
     pub name: String,
