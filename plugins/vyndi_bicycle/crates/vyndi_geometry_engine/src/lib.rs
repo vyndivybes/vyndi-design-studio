@@ -211,11 +211,10 @@ impl FrameDesign {
             GeometryField::BbDrop => self.working.bb_drop_mm = value,
         }
 
-        self.working.status = if self.working == self.authority {
-            AuthorityStatus::Frozen
-        } else {
-            AuthorityStatus::WorkingOverride
-        };
+        self.working.status = AuthorityStatus::Frozen;
+        if self.working != self.authority {
+            self.working.status = AuthorityStatus::WorkingOverride;
+        }
         Ok(())
     }
 }
@@ -287,6 +286,18 @@ impl FrameSession {
     pub fn edit(&mut self, field: GeometryField, value: f64) -> Result<(), DomainError> {
         let design = self.current.as_mut().ok_or(DomainError::NoActiveFrame)?;
         design.edit(field, value)
+    }
+
+    /// Apply a set of edits transactionally. If any value is invalid, none of
+    /// the edits are committed to the working design.
+    pub fn edit_many(&mut self, edits: &[(GeometryField, f64)]) -> Result<(), DomainError> {
+        let current = self.current.as_ref().ok_or(DomainError::NoActiveFrame)?;
+        let mut candidate = current.clone();
+        for (field, value) in edits {
+            candidate.edit(*field, *value)?;
+        }
+        self.current = Some(candidate);
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<ValidationReport, DomainError> {
