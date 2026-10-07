@@ -1,6 +1,7 @@
 use vyndi_geometry_engine::{
-    configuration_control, ek75_down_tube_spec, fork_development_for, geometry_for,
-    k75_profile_points, wheel_envelope, AuthorityStatus, ConfigurationStatus, FrameSize,
+    configuration_control, ek75_down_tube_axis, ek75_down_tube_spec, fork_development_for,
+    geometry_for, k75_profile_points, reference_skeleton, wheel_envelope, AuthorityStatus,
+    ConfigurationStatus, FrameSize,
     ACTIVE_DEVELOPMENT_REV, FROZEN_GEOMETRY_BASELINE_REV, GEOMETRY_AUTHORITY_REV,
 };
 
@@ -91,4 +92,21 @@ fn k75_profile_is_closed_and_retains_the_62mm_kamm_chord() {
 
     let max_y = points.iter().map(|p| p[1].abs()).fold(0.0, f64::max);
     assert!((max_y * 2.0 - 17.7).abs() < 0.15);
+}
+
+
+#[test]
+fn ek75_down_tube_axis_raises_only_the_dt_ht_junction_by_8mm() {
+    let g = geometry_for(FrameSize::M);
+    let reference = reference_skeleton(&g).unwrap();
+    let dt = ek75_down_tube_axis(&g).unwrap();
+
+    assert_eq!(dt.start, reference.bb_center);
+    let dx = dt.end[0] - reference.head_tube_bottom[0];
+    let dy = dt.end[1] - reference.head_tube_bottom[1];
+    close((dx * dx + dy * dy).sqrt(), 8.0);
+
+    let angle = g.head_tube_angle_deg.to_radians();
+    close(dx, -8.0 * angle.cos());
+    close(dy, 8.0 * angle.sin());
 }
