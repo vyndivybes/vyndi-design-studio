@@ -11,7 +11,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
-use vyndi_cae_engine::{toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind, MaterialCard, MaterialIdentity};
+use vyndi_cae_engine::{toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind};
 use vyndi_geometry_engine::{
     fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
     DomainError, FrameGeometry, FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
@@ -215,17 +215,18 @@ pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<Command
 
     let reply = match name.as_str() {
         "VY_CAE_STATUS" => {
-            let material = MaterialCard::new(MaterialIdentity {
-                id: "TORAY_T700S_PROTOTYPE".into(),
-                supplier: "Toray".into(),
-                designation: "T700S".into(),
-                revision: "UNFROZEN".into(),
-            });
-            let material_readiness = material.solver_readiness();
+            let cards = toray_supplier_reference_cards();
+            let material = cards
+                .iter()
+                .find(|card| card.identity.designation == "T700S")
+                .expect("built-in T700S supplier-reference card");
+            let readiness = material.solver_readiness();
             CommandReply::info(format!(
-                "CAE foundation ready | NOT_SOLVER_READY | geometry={} | material=UNFROZEN missing_properties={} | laminate=UNDEFINED | mesh=UNDEFINED | loads=PENDING_AUTHORITY | boundary_conditions=PENDING_AUTHORITY | solver=UNSELECTED",
+                "CAE foundation ready | NOT_SOLVER_READY | geometry={} | material=T700S:SUPPLIER_REFERENCE known={} missing={} reference_only={} | laminate=UNDEFINED | mesh=UNDEFINED | loads=PENDING_AUTHORITY | boundary_conditions=PENDING_AUTHORITY | solver=UNSELECTED",
                 geometry_revision,
-                material_readiness.missing.len()
+                material.properties().len(),
+                readiness.missing.len(),
+                readiness.reference_only.len()
             ))
         }
         "VY_FEA_CASES" => {
