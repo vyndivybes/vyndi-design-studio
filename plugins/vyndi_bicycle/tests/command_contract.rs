@@ -1,5 +1,5 @@
 use vyndi_bicycle::{execute_vyndi_command, CommandLevel};
-use vyndi_geometry_engine::{FrameSession, FrameSize};
+use vyndi_geometry_engine::{FrameSession, FrameSize, ACTIVE_DEVELOPMENT_REV};
 
 #[test]
 fn frame_new_requires_explicit_size_and_selects_it() {
@@ -12,7 +12,8 @@ fn frame_new_requires_explicit_size_and_selects_it() {
     let created = execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
     assert_eq!(created.level, CommandLevel::Output);
     assert_eq!(session.current().unwrap().size, FrameSize::M);
-    assert!(created.message.contains("VEDM-301 Rev 5.3.8"));
+    assert!(created.message.contains(ACTIVE_DEVELOPMENT_REV));
+    assert!(created.message.contains("Rev 5.3.8"));
 }
 
 #[test]
@@ -30,28 +31,33 @@ fn frame_edit_is_atomic_when_any_assignment_is_invalid() {
 }
 
 #[test]
-fn geometry_command_can_read_frozen_size_without_active_frame() {
+fn geometry_command_reads_active_ek75_size_without_active_frame() {
     let mut session = FrameSession::default();
 
     let reply = execute_vyndi_command(&mut session, "VY_GEOMETRY XS").unwrap();
 
     assert_eq!(reply.level, CommandLevel::Output);
     assert!(reply.message.contains("XS"));
+    assert!(reply.message.contains("E-K75"));
     assert!(reply.message.contains("stack=520.0"));
     assert!(reply.message.contains("reach=365.0"));
+    assert!(reply.message.contains("ST=450.0"));
+    assert!(reply.message.contains("DSS_drop=55.0"));
     assert!(session.current().is_none());
 }
 
 #[test]
-fn wheel_envelope_reports_only_authoritative_known_basis() {
+fn wheel_envelope_reports_candidate_cad_development_values() {
     let mut session = FrameSession::default();
 
     let reply = execute_vyndi_command(&mut session, "VY_WHEEL_ENVELOPE").unwrap();
 
     assert_eq!(reply.level, CommandLevel::Output);
-    assert!(reply.message.contains("tyre_width_basis=35.0 mm"));
-    assert!(reply.message.contains("wheel_diameter=UNRESOLVED"));
-    assert!(reply.message.contains("wheel_radius=UNRESOLVED"));
+    assert!(reply.message.contains("market_tyre_basis=35.0 mm"));
+    assert!(reply.message.contains("CAD_width=39.0 mm"));
+    assert!(reply.message.contains("radius=344.7 mm"));
+    assert!(reply.message.contains("diameter=689.4 mm"));
+    assert!(reply.message.contains("CANDIDATE"));
 }
 
 #[test]
@@ -62,11 +68,11 @@ fn clearance_check_does_not_claim_a_false_pass() {
     let reply = execute_vyndi_command(&mut session, "VY_CLEARANCE_CHECK").unwrap();
 
     assert_eq!(reply.level, CommandLevel::Info);
-    assert!(reply.message.contains("PENDING_CAD_GEOMETRY"));
+    assert!(reply.message.contains("PENDING_BREP_AND_DEFORMED_CLEARANCE"));
 }
 
 #[test]
-fn frame_validate_reports_not_release_ready_until_unresolved_items_close() {
+fn frame_validate_reports_not_release_ready_until_front_end_closes() {
     let mut session = FrameSession::default();
     execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
 
@@ -76,7 +82,9 @@ fn frame_validate_reports_not_release_ready_until_unresolved_items_close() {
     assert!(reply.message.contains("MODEL_VALID"));
     assert!(reply.message.contains("NOT_RELEASE_READY"));
     assert!(reply.message.contains("wheelbase"));
-    assert!(reply.message.contains("fork axle-to-crown"));
+    assert!(reply.message.contains("fork"));
+    assert!(reply.message.contains("axle-to-crown"));
+    assert!(reply.message.contains("8.0 mm"));
 }
 
 #[test]
@@ -84,7 +92,6 @@ fn unrelated_commands_are_not_claimed() {
     let mut session = FrameSession::default();
     assert!(execute_vyndi_command(&mut session, "LINE").is_none());
 }
-
 
 #[test]
 fn no_space_size_aliases_work_from_the_normal_cad_command_line() {
