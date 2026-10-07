@@ -102,3 +102,17 @@ fn no_space_size_aliases_work_from_the_normal_cad_command_line() {
     assert_eq!(reply.level, CommandLevel::Output);
     assert_eq!(session.current().unwrap().size, FrameSize::M);
 }
+
+
+#[test]
+fn brep_status_distinguishes_defined_section_math_from_open_monocoque_placement() {
+    let mut session = FrameSession::default();
+    let reply = execute_vyndi_command(&mut session, "VY_BREP_STATUS").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Info);
+    assert!(reply.message.contains("K75_PROFILE=DEFINED"));
+    assert!(reply.message.contains("DT_AXIS=DEFINED"));
+    assert!(reply.message.contains("SECTION_ORIGIN=OPEN"));
+    assert!(reply.message.contains("G1_G2_NODE_LOFT=OPEN"));
+    assert!(reply.message.contains("MONOCOQUE_3D=BLOCKED"));
+}
