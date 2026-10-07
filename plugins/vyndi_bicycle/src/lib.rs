@@ -14,7 +14,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
-use vyndi_cae_engine::{toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind};
+use vyndi_cae_engine::{ek75_hotspot_registry, ek75_m_down_tube_laminate, toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind};
 use vyndi_geometry_engine::{
     fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
     DomainError, FrameGeometry, FrameSession, FrameSize, FrameStateRecord, GeometryField,
@@ -132,6 +132,24 @@ impl CadModule for VyndiModule {
                             label: "CAE Pipeline",
                             icon: IconKind::Glyph("P"),
                             event: ModuleEvent::Command("VY_CAE_PIPELINE".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_LAMINATE_STATUS",
+                            label: "Laminate",
+                            icon: IconKind::Glyph("L"),
+                            event: ModuleEvent::Command("VY_LAMINATE_STATUS".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_MESH_STATUS",
+                            label: "Mesh",
+                            icon: IconKind::Glyph("H"),
+                            event: ModuleEvent::Command("VY_MESH_STATUS".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_SOLVER_STATUS",
+                            label: "Solver",
+                            icon: IconKind::Glyph("S"),
+                            event: ModuleEvent::Command("VY_SOLVER_STATUS".to_string()),
                         }),
                     ],
                 },
@@ -265,7 +283,31 @@ pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<Command
             "Composite failure criteria available | Tsai-Wu | Hashin | Max Stress | criterion execution requires qualified material allowables and solver results"
         ),
         "VY_CAE_PIPELINE" => CommandReply::output(
-            "CAE pipeline | GEOMETRY=AVAILABLE | MATERIAL=UNFROZEN | LAMINATE=UNDEFINED | MESH=UNDEFINED | LOAD_BC=PENDING_AUTHORITY | SOLVER=ADAPTER_READY_BACKEND_UNSELECTED | FAILURE=Tsai-Wu+Hashin+MaxStress | EVIDENCE=REQUIRED | RELEASE=BLOCKED"
+            "CAE pipeline | GEOMETRY=E-K75_ACTIVE_DEVELOPMENT | MATERIAL=WORKING_COMPLETE_RELEASE_BLOCKED | LAMINATE=M_DT_SEED_DEFINED | MESH=CONVERGENCE_OPEN | LOAD_BC=PENDING_AUTHORITY | SOLVER=CALCULIX_ADAPTER_READY_RUN_BLOCKED | FAILURE=Tsai-Wu+Hashin+MaxStress | EVIDENCE=REQUIRED | RELEASE=BLOCKED"
+        ),
+        "VY_LAMINATE_STATUS" => {
+            match ek75_m_down_tube_laminate() {
+                Ok(laminate) => CommandReply::output(format!(
+                    "E-K75 laminate status | M_DT | {} plies | total={:.3} mm | full_wrap={:.3} mm | DT-P6=PARTIAL_SPAN | K75_R5_R6=INACTIVE | same-seed K70/K75/K80 comparison | DEVELOPMENT_ONLY",
+                    laminate.plies.len(),
+                    laminate.total_thickness_mm(),
+                    laminate.full_wrap_thickness_mm()
+                )),
+                Err(error) => CommandReply::error(format!("laminate definition invalid: {error}")),
+            }
+        }
+        "VY_MESH_STATUS" => {
+            let hotspots = ek75_hotspot_registry()
+                .into_iter()
+                .map(|region| region.id)
+                .collect::<Vec<_>>()
+                .join(",");
+            CommandReply::output(format!(
+                "Mesh status | M_SHELL_FEA=OPEN | CONVERGENCE=OPEN | TARGET_SIZE=USER_GOVERNED | refinement_ratio=1.00/0.75/0.50 | hotspots=[{hotspots}] | no release mesh hash yet"
+            ))
+        }
+        "VY_SOLVER_STATUS" => CommandReply::info(
+            "Solver status | CalculiX=ADAPTER_READY | composite S8R deck + named ply orientations supported | RUN_BLOCKED until governed mesh, laminate orientation mapping, loads and boundary conditions exist | executable not invoked automatically"
         ),        "VY_MATERIAL_STATUS" => {
             let cards = toray_supplier_reference_cards();
             let summary = cards
@@ -285,7 +327,7 @@ pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<Command
             CommandReply::output(format!("Toray material reference cards | {summary}"))
         }
 
-        _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" || name == "VY_MATERIAL_STATUS" => {
+        _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" || name == "VY_MATERIAL_STATUS" || name == "VY_LAMINATE_STATUS" || name == "VY_MESH_STATUS" || name == "VY_SOLVER_STATUS" => {
             CommandReply::error(format!("unknown VYNDI CAE command '{}'", cmd.trim()))
         }
         _ => return None,
