@@ -47,3 +47,24 @@ fn state_from_another_authority_is_refused() {
     let mut restored = FrameSession::default();
     assert!(restored.restore_state(&state).is_err());
 }
+
+
+#[test]
+fn failed_restore_does_not_replace_the_existing_session() {
+    let mut current = FrameSession::default();
+    current.new_frame(FrameSize::S);
+    current.edit(GeometryField::Reach, 377.0).unwrap();
+
+    let mut source = FrameSession::default();
+    source.new_frame(FrameSize::M);
+    let mut invalid = FrameStateRecord::from_design(source.current().unwrap());
+    invalid.stack_mm = -1.0;
+    invalid.rehash();
+
+    assert!(current.restore_state(&invalid).is_err());
+
+    let design = current.current().expect("existing session must survive failed restore");
+    assert_eq!(design.size, FrameSize::S);
+    assert_eq!(design.working.reach_mm, 377.0);
+    assert_eq!(design.working.stack_mm, 538.0);
+}
