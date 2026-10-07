@@ -105,6 +105,12 @@ impl CadModule for VyndiModule {
                             icon: IconKind::Glyph("F"),
                             event: ModuleEvent::Command("VY_FAILURE_CRITERIA".to_string()),
                         }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_CAE_PIPELINE",
+                            label: "CAE Pipeline",
+                            icon: IconKind::Glyph("P"),
+                            event: ModuleEvent::Command("VY_CAE_PIPELINE".to_string()),
+                        }),
                     ],
                 },
                 RibbonGroup {
@@ -234,6 +240,9 @@ pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<Command
         }
         "VY_FAILURE_CRITERIA" => CommandReply::output(
             "Composite failure criteria available | Tsai-Wu | Hashin | Max Stress | criterion execution requires qualified material allowables and solver results"
+        ),
+        "VY_CAE_PIPELINE" => CommandReply::output(
+            "CAE pipeline | GEOMETRY=AVAILABLE | MATERIAL=UNFROZEN | LAMINATE=UNDEFINED | MESH=UNDEFINED | LOAD_BC=PENDING_AUTHORITY | SOLVER=ADAPTER_READY_BACKEND_UNSELECTED | FAILURE=Tsai-Wu+Hashin+MaxStress | EVIDENCE=REQUIRED | RELEASE=BLOCKED"
         ),
         _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" => {
             CommandReply::error(format!("unknown VYNDI CAE command '{}'", cmd.trim()))
