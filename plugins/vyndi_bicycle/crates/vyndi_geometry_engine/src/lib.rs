@@ -563,6 +563,143 @@ impl FrameDesign {
     }
 }
 
+
+pub const FRAME_STATE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameStateRecord {
+    pub schema_version: u32,
+    pub size: FrameSize,
+    pub authority_revision: String,
+    pub stack_mm: f64,
+    pub reach_mm: f64,
+    pub head_tube_length_mm: f64,
+    pub seat_tube_angle_deg: f64,
+    pub head_tube_angle_deg: f64,
+    pub effective_top_tube_mm: f64,
+    pub chainstay_mm: f64,
+    pub bb_drop_mm: f64,
+    pub hash: String,
+}
+
+impl FrameStateRecord {
+    pub fn from_design(design: &FrameDesign) -> Self {
+        let mut state = Self {
+            schema_version: FRAME_STATE_SCHEMA_VERSION,
+            size: design.size,
+            authority_revision: design.working.authority_revision.to_string(),
+            stack_mm: design.working.stack_mm,
+            reach_mm: design.working.reach_mm,
+            head_tube_length_mm: design.working.head_tube_length_mm,
+            seat_tube_angle_deg: design.working.seat_tube_angle_deg,
+            head_tube_angle_deg: design.working.head_tube_angle_deg,
+            effective_top_tube_mm: design.working.effective_top_tube_mm,
+            chainstay_mm: design.working.chainstay_mm,
+            bb_drop_mm: design.working.bb_drop_mm,
+            hash: String::new(),
+        };
+        state.rehash();
+        state
+    }
+
+    fn payload(&self) -> String {
+        format!(
+            "VYNDI_FRAME_STATE_V{}|size={}|authority={}|stack={:.6}|reach={:.6}|ht={:.6}|sta={:.6}|hta={:.6}|ett={:.6}|cs={:.6}|bb={:.6}",
+            self.schema_version,
+            self.size,
+            self.authority_revision,
+            self.stack_mm,
+            self.reach_mm,
+            self.head_tube_length_mm,
+            self.seat_tube_angle_deg,
+            self.head_tube_angle_deg,
+            self.effective_top_tube_mm,
+            self.chainstay_mm,
+            self.bb_drop_mm
+        )
+    }
+
+    fn computed_hash(&self) -> String {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for byte in self.payload().as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        format!("fnv1a64:{hash:016x}")
+    }
+
+    pub fn rehash(&mut self) {
+        self.hash = self.computed_hash();
+    }
+
+    pub fn verify_hash(&self) -> bool {
+        self.hash == self.computed_hash()
+    }
+
+    pub fn encode(&self) -> String {
+        format!("{}|hash={}", self.payload(), self.hash)
+    }
+
+    pub fn decode(encoded: &str) -> Result<Self, DomainError> {
+        let mut parts = encoded.split('|');
+        let Some(header) = parts.next() else {
+            return Err(DomainError::InvalidState("empty frame state".to_string()));
+        };
+        let expected_header = format!("VYNDI_FRAME_STATE_V{}", FRAME_STATE_SCHEMA_VERSION);
+        if header != expected_header {
+            return Err(DomainError::InvalidState(format!(
+                "unsupported frame-state schema '{header}'"
+            )));
+        }
+
+        let mut values = std::collections::BTreeMap::new();
+        for part in parts {
+            let Some((key, value)) = part.split_once('=') else {
+                return Err(DomainError::InvalidState(format!(
+                    "invalid frame-state token '{part}'"
+                )));
+            };
+            values.insert(key.to_string(), value.to_string());
+        }
+
+        let required = |key: &str| -> Result<String, DomainError> {
+            values
+                .get(key)
+                .cloned()
+                .ok_or_else(|| DomainError::InvalidState(format!("missing frame-state field '{key}'")))
+        };
+        let number = |key: &str| -> Result<f64, DomainError> {
+            required(key)?
+                .parse::<f64>()
+                .map_err(|_| DomainError::InvalidState(format!("invalid numeric frame-state field '{key}'")))
+        };
+
+        let mut state = Self {
+            schema_version: FRAME_STATE_SCHEMA_VERSION,
+            size: FrameSize::from_str(&required("size")?)?,
+            authority_revision: required("authority")?,
+            stack_mm: number("stack")?,
+            reach_mm: number("reach")?,
+            head_tube_length_mm: number("ht")?,
+            seat_tube_angle_deg: number("sta")?,
+            head_tube_angle_deg: number("hta")?,
+            effective_top_tube_mm: number("ett")?,
+            chainstay_mm: number("cs")?,
+            bb_drop_mm: number("bb")?,
+            hash: required("hash")?,
+        };
+
+        if !state.verify_hash() {
+            return Err(DomainError::InvalidState(
+                "frame-state hash mismatch; record may be stale or modified".to_string(),
+            ));
+        }
+        // Canonicalize an otherwise valid decoded record.
+        state.rehash();
+        Ok(state)
+    }
+}
+
 fn validate_edit(field: GeometryField, value: f64) -> Result<(), DomainError> {
     if !value.is_finite() {
         return Err(DomainError::InvalidValue {
@@ -625,6 +762,33 @@ impl FrameSession {
 
     pub fn current(&self) -> Option<&FrameDesign> {
         self.current.as_ref()
+    }
+
+    pub fn restore_state(&mut self, state: &FrameStateRecord) -> Result<&FrameDesign, DomainError> {
+        if !state.verify_hash() {
+            return Err(DomainError::InvalidState(
+                "frame-state hash mismatch".to_string(),
+            ));
+        }
+        if state.authority_revision != ACTIVE_DEVELOPMENT_REV {
+            return Err(DomainError::InvalidState(format!(
+                "frame state authority '{}' does not match active development authority '{}'",
+                state.authority_revision, ACTIVE_DEVELOPMENT_REV
+            )));
+        }
+
+        self.new_frame(state.size);
+        self.edit_many(&[
+            (GeometryField::Stack, state.stack_mm),
+            (GeometryField::Reach, state.reach_mm),
+            (GeometryField::HeadTubeLength, state.head_tube_length_mm),
+            (GeometryField::SeatTubeAngle, state.seat_tube_angle_deg),
+            (GeometryField::HeadTubeAngle, state.head_tube_angle_deg),
+            (GeometryField::EffectiveTopTube, state.effective_top_tube_mm),
+            (GeometryField::Chainstay, state.chainstay_mm),
+            (GeometryField::BbDrop, state.bb_drop_mm),
+        ])?;
+        self.current.as_ref().ok_or(DomainError::NoActiveFrame)
     }
 
     pub fn edit(&mut self, field: GeometryField, value: f64) -> Result<(), DomainError> {
@@ -758,6 +922,7 @@ pub enum DomainError {
     },
     NoActiveFrame,
     InvalidReferenceGeometry(String),
+    InvalidState(String),
 }
 
 impl fmt::Display for DomainError {
@@ -773,6 +938,7 @@ impl fmt::Display for DomainError {
             }
             Self::NoActiveFrame => f.write_str("no active VYNDI frame; run VY_NEW_<SIZE>"),
             Self::InvalidReferenceGeometry(message) => f.write_str(message),
+            Self::InvalidState(message) => f.write_str(message),
         }
     }
 }
