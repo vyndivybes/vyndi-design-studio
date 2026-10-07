@@ -6,20 +6,20 @@
 use std::str::FromStr;
 use std::sync::Mutex;
 
-use ocs_plugin_api::host::{BuiltinPlugin, HostApi};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, HostApi};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
 use vyndi_geometry_engine::{
-    fork_offset_for, geometry_for, wheel_envelope, FrameGeometry, FrameSession, FrameSize,
-    GeometryField, GEOMETRY_AUTHORITY_REV,
+    fork_offset_for, geometry_for, reference_skeleton, wheel_envelope, DomainError, FrameGeometry,
+    FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
 };
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.2.1",
+    version: "0.3.0",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
@@ -62,6 +62,12 @@ impl CadModule for VyndiModule {
                             label: "Geometry",
                             icon: IconKind::Glyph("G"),
                             event: ModuleEvent::Command("VY_GEOMETRY".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_DRAW_REF",
+                            label: "Draw Ref",
+                            icon: IconKind::Glyph("R"),
+                            event: ModuleEvent::Command("VY_DRAW_REF".to_string()),
                         }),
                     ],
                 },
@@ -378,6 +384,25 @@ fn format_geometry(g: &FrameGeometry) -> String {
     )
 }
 
+
+/// Convert the pure reference skeleton into ordinary OpenCADStudio LINE commands.
+pub fn reference_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError> {
+    let skeleton = reference_skeleton(g)?;
+    Ok(skeleton
+        .segments
+        .into_iter()
+        .map(|segment| {
+            format!(
+                "LINE {:.6},{:.6} {:.6},{:.6}",
+                segment.start[0],
+                segment.start[1],
+                segment.end[0],
+                segment.end[1]
+            )
+        })
+        .collect())
+}
+
 #[derive(Debug, Default)]
 struct VyndiPlugin {
     session: Mutex<FrameSession>,
@@ -393,6 +418,61 @@ impl BuiltinPlugin for VyndiPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        if cmd.trim().eq_ignore_ascii_case("VY_DRAW_REF") {
+            let (size, geometry) = {
+                let session = match self.session.lock() {
+                    Ok(session) => session,
+                    Err(_) => {
+                        host.push_error("VYNDI geometry session lock failed");
+                        return true;
+                    }
+                };
+                let Some(design) = session.current() else {
+                    host.push_error("no active VYNDI frame; run VY_NEW_XS, VY_NEW_S, VY_NEW_M, VY_NEW_L, or VY_NEW_XL");
+                    return true;
+                };
+                (design.size, design.working.clone())
+            };
+
+            let commands = match reference_line_commands(&geometry) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI reference generation refused: {error}"));
+                    return true;
+                }
+            };
+
+            let mut created = 0_i64;
+            for line in commands {
+                match host.run_command(CommandRequest::Run { line }) {
+                    Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
+                        created += outcome.added;
+                    }
+                    Ok(outcome) => {
+                        host.push_error(&format!(
+                            "VYNDI reference generation stopped after {created} entities: {}",
+                            outcome.error.unwrap_or_else(|| format!("host command status={}", outcome.status))
+                        ));
+                        return true;
+                    }
+                    Err(error) => {
+                        host.push_error(&format!(
+                            "VYNDI reference generation stopped after {created} entities: {error}"
+                        ));
+                        return true;
+                    }
+                }
+            }
+
+            let _ = host.run_command(CommandRequest::Run {
+                line: "ZOOM E".to_string(),
+            });
+            host.push_output(&format!(
+                "VYNDI {size} CAD reference skeleton created | entities={created} | front_axle=UNRESOLVED | wheel_radius=UNRESOLVED"
+            ));
+            return true;
+        }
+
         let mut session = match self.session.lock() {
             Ok(session) => session,
             Err(_) => {
