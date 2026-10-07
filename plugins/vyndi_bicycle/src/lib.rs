@@ -3,10 +3,13 @@
 //! OpenCADStudio remains the CAD host. Bicycle authority, working geometry,
 //! validation and later frame-generation behavior stay in VYNDI-owned layers.
 
+mod persistence;
+
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Mutex;
 
-use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, HostApi, HostSettingValue, LayerConfig};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, Handle, HostApi, HostSettingValue, LayerConfig};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
@@ -14,13 +17,14 @@ use ocs_plugin_api::ribbon::{
 use vyndi_cae_engine::{toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind};
 use vyndi_geometry_engine::{
     fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
-    DomainError, FrameGeometry, FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
+    DomainError, FrameGeometry, FrameSession, FrameSize, FrameStateRecord, GeometryField,
+    ACTIVE_DEVELOPMENT_REV, FROZEN_GEOMETRY_BASELINE_REV, GEOMETRY_AUTHORITY_REV,
 };
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.5.0",
+    version: "0.6.0",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
@@ -75,6 +79,18 @@ impl CadModule for VyndiModule {
                             label: "Draw Frame",
                             icon: IconKind::Glyph("F"),
                             event: ModuleEvent::Command("VY_DRAW_FRAME".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_LOAD_STATE",
+                            label: "Load State",
+                            icon: IconKind::Glyph("L"),
+                            event: ModuleEvent::Command("VY_LOAD_STATE".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_REGEN",
+                            label: "Regenerate",
+                            icon: IconKind::Glyph("R"),
+                            event: ModuleEvent::Command("VY_REGEN".to_string()),
                         }),
                     ],
                 },
@@ -302,9 +318,10 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
         }
         let design = session.new_frame(size);
         return Some(CommandReply::output(format!(
-            "New VYNDI {} working frame created from frozen authority {} | {}",
+            "New VYNDI {} working frame created on active development authority {} (fit baseline {}) | {}",
             size,
             GEOMETRY_AUTHORITY_REV,
+            FROZEN_GEOMETRY_BASELINE_REV,
             format_geometry(&design.working)
         )));
     }
@@ -315,15 +332,17 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
                 CommandReply::error("usage: VY_STATUS")
             } else if let Some(design) = session.current() {
                 CommandReply::info(format!(
-                    "VYNDI Bicycle Design ready | authority={} | active_size={} | working_status={}",
-                    GEOMETRY_AUTHORITY_REV,
+                    "VYNDI Bicycle Design ready | active_development={} | frozen_fit_baseline={} | active_size={} | working_status={}",
+                    ACTIVE_DEVELOPMENT_REV,
+                    FROZEN_GEOMETRY_BASELINE_REV,
                     design.size,
-                    if design.is_modified() { "MODIFIED" } else { "FROZEN_BASELINE" }
+                    if design.is_modified() { "MODIFIED" } else { "E-K75_BASELINE" }
                 ))
             } else {
                 CommandReply::info(format!(
-                    "VYNDI Bicycle Design ready | authority={} | active_frame=NONE",
-                    GEOMETRY_AUTHORITY_REV
+                    "VYNDI Bicycle Design ready | active_development={} | frozen_fit_baseline={} | active_frame=NONE",
+                    ACTIVE_DEVELOPMENT_REV,
+                    FROZEN_GEOMETRY_BASELINE_REV
                 ))
             }
         }
@@ -335,7 +354,7 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
                     Ok(size) => {
                         let design = session.new_frame(size);
                         CommandReply::output(format!(
-                            "New VYNDI {} working frame created from frozen authority {} | {}",
+                            "New VYNDI {} working frame created on active development authority {} (fit baseline {}) | {}",
                             size,
                             GEOMETRY_AUTHORITY_REV,
                             format_geometry(&design.working)
@@ -411,7 +430,7 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
                         "VYNDI {} working geometry | authority={} | working_status={} | {} | fork_offset={:.1} mm CANDIDATE",
                         design.size,
                         GEOMETRY_AUTHORITY_REV,
-                        if design.is_modified() { "MODIFIED" } else { "FROZEN_BASELINE" },
+                        if design.is_modified() { "MODIFIED" } else { "E-K75_BASELINE" },
                         format_geometry(&design.working),
                         fork_offset_for(design.size).value_mm
                     )),
@@ -427,8 +446,11 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
             } else {
                 let envelope = wheel_envelope();
                 CommandReply::output(format!(
-                    "Wheel envelope authority | tyre_width_basis={:.1} mm | wheel_diameter=UNRESOLVED | wheel_radius=UNRESOLVED",
-                    envelope.tyre_width_basis_mm
+                    "Wheel envelope development input | market_tyre_basis={:.1} mm | CAD_width={:.1} mm | radius={:.1} mm | diameter={:.1} mm | status=CANDIDATE",
+                    envelope.tyre_width_basis_mm,
+                    envelope.cad_envelope_width_mm.unwrap_or_default(),
+                    envelope.wheel_radius_mm.unwrap_or_default(),
+                    envelope.wheel_diameter_mm.unwrap_or_default()
                 ))
             }
         }
@@ -438,9 +460,11 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
             } else if let Some(design) = session.current() {
                 let envelope = wheel_envelope();
                 CommandReply::info(format!(
-                    "PENDING_CAD_GEOMETRY | size={} | tyre_width_basis={:.1} mm | spatial clearance PASS is not asserted until wheel diameter/radius and CAD interference measurements are available",
+                    "PENDING_BREP_AND_DEFORMED_CLEARANCE | size={} | tyre_basis={:.1} mm | CAD_envelope_width={:.1} mm | radius={:.1} mm | static/deformed clearance PASS is not asserted until exact BRep interference and FEA-deformed clearance are evaluated",
                     design.size,
-                    envelope.tyre_width_basis_mm
+                    envelope.tyre_width_basis_mm,
+                    envelope.cad_envelope_width_mm.unwrap_or_default(),
+                    envelope.wheel_radius_mm.unwrap_or_default()
                 ))
             } else {
                 CommandReply::error("no active VYNDI frame; run VY_FRAME_NEW <SIZE>")
@@ -481,9 +505,10 @@ fn format_authority_geometry(size: FrameSize) -> String {
     let geometry = geometry_for(size);
     let offset = fork_offset_for(size);
     format!(
-        "VYNDI {} frozen geometry | authority={} | {} | fork_offset={:.1} mm CANDIDATE",
+        "VYNDI {} E-K75 development geometry | active_authority={} | frozen_fit_baseline={} | {} | fork_offset={:.1} mm CANDIDATE",
         size,
         GEOMETRY_AUTHORITY_REV,
+        FROZEN_GEOMETRY_BASELINE_REV,
         format_geometry(&geometry),
         offset.value_mm
     )
@@ -491,15 +516,17 @@ fn format_authority_geometry(size: FrameSize) -> String {
 
 fn format_geometry(g: &FrameGeometry) -> String {
     format!(
-        "stack={:.1} mm | reach={:.1} mm | HT={:.1} mm | STA={:.1} deg | HTA={:.1} deg | ETT={:.1} mm | CS={:.1} mm | BB_drop={:.1} mm",
+        "stack={:.1} mm | reach={:.1} mm | HT={:.1} mm | ST={:.1} mm | STA={:.1} deg | HTA={:.1} deg | ETT={:.1} mm | CS={:.1} mm | BB_drop={:.1} mm | DSS_drop={:.1} mm",
         g.stack_mm,
         g.reach_mm,
         g.head_tube_length_mm,
+        g.seat_tube_length_mm,
         g.seat_tube_angle_deg,
         g.head_tube_angle_deg,
         g.effective_top_tube_mm,
         g.chainstay_mm,
-        g.bb_drop_mm
+        g.bb_drop_mm,
+        g.dss_seatstay_drop_mm
     )
 }
 
@@ -541,11 +568,18 @@ pub fn frame_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError
         .collect())
 }
 
+fn entity_handles(host: &dyn HostApi) -> HashSet<Handle> {
+    host.document()
+        .entities()
+        .map(|entity| entity.common().handle)
+        .collect()
+}
+
 fn run_lines_on_layer(
     host: &mut dyn HostApi,
     layer: &str,
     commands: Vec<String>,
-) -> Result<i64, String> {
+) -> Result<Vec<Handle>, String> {
     let previous = match host.system_variable("CLAYER") {
         Some(HostSettingValue::Text(name)) => name,
         _ => "0".to_string(),
@@ -560,11 +594,20 @@ fn run_lines_on_layer(
         .map_err(|e| format!("cannot select layer {layer}: {e}"))?;
 
     let result = (|| {
-        let mut created = 0_i64;
+        let mut created = Vec::new();
         for line in commands {
+            let before = entity_handles(host);
             match host.run_command(CommandRequest::Run { line }) {
                 Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
-                    created += outcome.added;
+                    let mut added: Vec<_> = entity_handles(host)
+                        .into_iter()
+                        .filter(|handle| !before.contains(handle))
+                        .collect();
+                    added.sort_by_key(|handle| handle.value());
+                    if added.is_empty() {
+                        return Err("host reported geometry creation but no new handle was found".to_string());
+                    }
+                    created.extend(added);
                 }
                 Ok(outcome) => {
                     return Err(outcome
