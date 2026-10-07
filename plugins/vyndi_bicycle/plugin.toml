@@ -1,0 +1,16 @@
+[plugin]
+id = "com.vayushastr.vyndi.bicycle"
+name = "VYNDI Bicycle Design"
+version = "0.1.0"
+description = "Bicycle-specific engineering workflows for VYNDI Design Studio"
+author = "Vayu Shastr Pvt Ltd"
+license = "GPL-3.0-only"
+repository = "vyndivybes/vyndi-design-studio"
+
+[opencad]
+api_version = 5
+rustc_version = "__RUSTC_VERSION__"
+acadrust_source = "__ACADRUST_SOURCE__"
+ribbon_order = 70
+command_prefixes = ["VY_"]
+xdata_apps = ["VYNDI_FRAME"]
