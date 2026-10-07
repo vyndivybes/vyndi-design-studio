@@ -1,0 +1,86 @@
+use vyndi_bicycle::{execute_vyndi_command, CommandLevel};
+use vyndi_geometry_engine::{FrameSession, FrameSize};
+
+#[test]
+fn frame_new_requires_explicit_size_and_selects_it() {
+    let mut session = FrameSession::default();
+
+    let missing = execute_vyndi_command(&mut session, "VY_FRAME_NEW").unwrap();
+    assert_eq!(missing.level, CommandLevel::Error);
+    assert!(session.current().is_none());
+
+    let created = execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
+    assert_eq!(created.level, CommandLevel::Output);
+    assert_eq!(session.current().unwrap().size, FrameSize::M);
+    assert!(created.message.contains("VEDM-301 Rev 5.3.8"));
+}
+
+#[test]
+fn frame_edit_is_atomic_when_any_assignment_is_invalid() {
+    let mut session = FrameSession::default();
+    execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
+
+    let reply =
+        execute_vyndi_command(&mut session, "VY_FRAME_EDIT STACK=560 REACH=-1").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Error);
+    let design = session.current().unwrap();
+    assert_eq!(design.working.stack_mm, 555.0);
+    assert_eq!(design.working.reach_mm, 388.0);
+}
+
+#[test]
+fn geometry_command_can_read_frozen_size_without_active_frame() {
+    let mut session = FrameSession::default();
+
+    let reply = execute_vyndi_command(&mut session, "VY_GEOMETRY XS").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("XS"));
+    assert!(reply.message.contains("stack=520.0"));
+    assert!(reply.message.contains("reach=365.0"));
+    assert!(session.current().is_none());
+}
+
+#[test]
+fn wheel_envelope_reports_only_authoritative_known_basis() {
+    let mut session = FrameSession::default();
+
+    let reply = execute_vyndi_command(&mut session, "VY_WHEEL_ENVELOPE").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("tyre_width_basis=35.0 mm"));
+    assert!(reply.message.contains("wheel_diameter=UNRESOLVED"));
+    assert!(reply.message.contains("wheel_radius=UNRESOLVED"));
+}
+
+#[test]
+fn clearance_check_does_not_claim_a_false_pass() {
+    let mut session = FrameSession::default();
+    execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
+
+    let reply = execute_vyndi_command(&mut session, "VY_CLEARANCE_CHECK").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Info);
+    assert!(reply.message.contains("PENDING_CAD_GEOMETRY"));
+}
+
+#[test]
+fn frame_validate_reports_not_release_ready_until_unresolved_items_close() {
+    let mut session = FrameSession::default();
+    execute_vyndi_command(&mut session, "VY_FRAME_NEW M").unwrap();
+
+    let reply = execute_vyndi_command(&mut session, "VY_FRAME_VALIDATE").unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Info);
+    assert!(reply.message.contains("MODEL_VALID"));
+    assert!(reply.message.contains("NOT_RELEASE_READY"));
+    assert!(reply.message.contains("wheelbase"));
+    assert!(reply.message.contains("fork axle-to-crown"));
+}
+
+#[test]
+fn unrelated_commands_are_not_claimed() {
+    let mut session = FrameSession::default();
+    assert!(execute_vyndi_command(&mut session, "LINE").is_none());
+}
