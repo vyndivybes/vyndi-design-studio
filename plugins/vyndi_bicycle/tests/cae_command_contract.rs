@@ -49,3 +49,19 @@ fn failure_criteria_are_explicit_and_solver_neutral() {
 fn unrelated_commands_are_not_claimed_by_cae_router() {
     assert!(execute_cae_command("LINE", GEOMETRY_AUTHORITY_REV).is_none());
 }
+
+
+#[test]
+fn cae_pipeline_exposes_every_governed_gate_in_order() {
+    let reply = execute_cae_command("VY_CAE_PIPELINE", GEOMETRY_AUTHORITY_REV).unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("GEOMETRY"));
+    assert!(reply.message.contains("MATERIAL"));
+    assert!(reply.message.contains("LAMINATE"));
+    assert!(reply.message.contains("MESH"));
+    assert!(reply.message.contains("LOAD_BC"));
+    assert!(reply.message.contains("SOLVER"));
+    assert!(reply.message.contains("FAILURE"));
+    assert!(reply.message.contains("EVIDENCE"));
+}
