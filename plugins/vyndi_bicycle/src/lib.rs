@@ -41,7 +41,7 @@ impl CadModule for VyndiModule {
     }
 
     fn title(&self) -> &'static str {
-        "VYNDI Bicycle Design"
+        "VYNDI Bicycle"
     }
 
     fn ribbon_groups(&self) -> &[RibbonGroup] {
