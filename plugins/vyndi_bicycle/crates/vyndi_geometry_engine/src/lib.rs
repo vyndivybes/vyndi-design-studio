@@ -374,6 +374,23 @@ pub fn reference_skeleton(g: &FrameGeometry) -> Result<ReferenceSkeleton, Domain
 }
 
 
+pub fn ek75_down_tube_axis(g: &FrameGeometry) -> Result<FrameMember, DomainError> {
+    let reference = reference_skeleton(g)?;
+    let spec = ek75_down_tube_spec();
+    let angle = g.head_tube_angle_deg.to_radians();
+    let raised_junction = [
+        reference.head_tube_bottom[0] - spec.junction_offset_nominal_mm * angle.cos(),
+        reference.head_tube_bottom[1] + spec.junction_offset_nominal_mm * angle.sin(),
+        reference.head_tube_bottom[2],
+    ];
+    Ok(FrameMember {
+        kind: FrameMemberKind::DownTube,
+        start: reference.bb_center,
+        end: raised_junction,
+        status: GovernanceStatus::Governed,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GovernanceStatus {
     Governed,
@@ -444,12 +461,7 @@ pub fn frame_centerline_study(
             end: reference.head_tube_top,
             status: GovernanceStatus::Governed,
         },
-        FrameMember {
-            kind: FrameMemberKind::DownTube,
-            start: reference.bb_center,
-            end: reference.head_tube_bottom,
-            status: GovernanceStatus::Governed,
-        },
+        ek75_down_tube_axis(g)?,
         FrameMember {
             kind: FrameMemberKind::HeadTube,
             start: reference.head_tube_top,
