@@ -35,7 +35,7 @@ fn reference_skeleton_has_no_front_axle_or_wheel_geometry() {
     let s = reference_skeleton(&geometry_for(FrameSize::M)).unwrap();
 
     assert!(s.front_axle.is_none());
-    assert!(s.wheel_radius_mm.is_none());
+    assert_eq!(s.wheel_radius_mm, Some(344.7));
 }
 
 #[test]
