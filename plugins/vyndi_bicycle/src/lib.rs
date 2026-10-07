@@ -5,7 +5,6 @@
 
 mod persistence;
 
-use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Mutex;
 
@@ -611,7 +610,7 @@ pub fn frame_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError
         .collect())
 }
 
-fn entity_handles(host: &dyn HostApi) -> HashSet<Handle> {
+fn entity_handles(host: &dyn HostApi) -> Vec<Handle> {
     host.document()
         .entities()
         .map(|entity| entity.common().handle)
@@ -644,7 +643,7 @@ fn run_lines_on_layer(
                 Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
                     let mut added: Vec<_> = entity_handles(host)
                         .into_iter()
-                        .filter(|handle| !before.contains(handle))
+                        .filter(|handle| !before.iter().any(|existing| existing == handle))
                         .collect();
                     added.sort_by_key(|handle| handle.value());
                     if added.is_empty() {
