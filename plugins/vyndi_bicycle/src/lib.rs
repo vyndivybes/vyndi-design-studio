@@ -11,7 +11,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
-use vyndi_cae_engine::{AnalysisCase, AnalysisRequest, LoadCaseKind, MaterialCard, MaterialIdentity};
+use vyndi_cae_engine::{toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind, MaterialCard, MaterialIdentity};
 use vyndi_geometry_engine::{
     fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
     DomainError, FrameGeometry, FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
@@ -86,6 +86,12 @@ impl CadModule for VyndiModule {
                             label: "CAE Status",
                             icon: IconKind::Glyph("A"),
                             event: ModuleEvent::Command("VY_CAE_STATUS".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_MATERIAL_STATUS",
+                            label: "Materials",
+                            icon: IconKind::Glyph("M"),
+                            event: ModuleEvent::Command("VY_MATERIAL_STATUS".to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: "VY_FEA_CASES",
@@ -243,8 +249,26 @@ pub fn execute_cae_command(cmd: &str, geometry_revision: &str) -> Option<Command
         ),
         "VY_CAE_PIPELINE" => CommandReply::output(
             "CAE pipeline | GEOMETRY=AVAILABLE | MATERIAL=UNFROZEN | LAMINATE=UNDEFINED | MESH=UNDEFINED | LOAD_BC=PENDING_AUTHORITY | SOLVER=ADAPTER_READY_BACKEND_UNSELECTED | FAILURE=Tsai-Wu+Hashin+MaxStress | EVIDENCE=REQUIRED | RELEASE=BLOCKED"
-        ),
-        _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" => {
+        ),        "VY_MATERIAL_STATUS" => {
+            let cards = toray_supplier_reference_cards();
+            let summary = cards
+                .iter()
+                .map(|card| {
+                    let readiness = card.solver_readiness();
+                    format!(
+                        "{}:SUPPLIER_REFERENCE:known={}:missing={}:reference_only={}:NOT_SOLVER_READY",
+                        card.identity.designation,
+                        card.properties().len(),
+                        readiness.missing.len(),
+                        readiness.reference_only.len()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            CommandReply::output(format!("Toray material reference cards | {summary}"))
+        }
+
+        _ if name.starts_with("VY_CAE_") || name.starts_with("VY_FEA_") || name == "VY_FAILURE_CRITERIA" || name == "VY_MATERIAL_STATUS" => {
             CommandReply::error(format!("unknown VYNDI CAE command '{}'", cmd.trim()))
         }
         _ => return None,
