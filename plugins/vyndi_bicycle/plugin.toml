@@ -1,7 +1,7 @@
 [plugin]
 id = "com.vayushastr.vyndi.bicycle"
 name = "VYNDI Bicycle Design"
-version = "0.2.1"
+version = "0.3.0"
 description = "Bicycle-specific engineering workflows for VYNDI Design Studio"
 author = "Vayu Shastr Pvt Ltd"
 license = "GPL-3.0-only"
