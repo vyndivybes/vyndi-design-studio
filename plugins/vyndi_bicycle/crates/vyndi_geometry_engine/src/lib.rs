@@ -131,6 +131,94 @@ pub fn fork_offset_for(size: FrameSize) -> CandidateDimension {
     }
 }
 
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceKind {
+    Stack,
+    Reach,
+    HeadTube,
+    SeatTubeAxis,
+    EffectiveTopTube,
+    Chainstay,
+    BbDrop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReferenceSegment {
+    pub kind: ReferenceKind,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReferenceSkeleton {
+    pub bb_center: [f64; 3],
+    pub head_tube_top: [f64; 3],
+    pub head_tube_bottom: [f64; 3],
+    pub rear_axle: [f64; 3],
+    pub front_axle: Option<[f64; 3]>,
+    pub wheel_radius_mm: Option<f64>,
+    pub segments: Vec<ReferenceSegment>,
+}
+
+/// Build an authority-safe 2D datum skeleton in the XY plane.
+///
+/// The rear axle is derivable from chainstay length and BB drop. The front
+/// axle and wheel radius are deliberately omitted until fork A-C / wheel
+/// authority is closed.
+pub fn reference_skeleton(g: &FrameGeometry) -> Result<ReferenceSkeleton, DomainError> {
+    if g.chainstay_mm <= g.bb_drop_mm {
+        return Err(DomainError::InvalidReferenceGeometry(
+            "chainstay must be greater than BB drop to locate the rear axle".to_string(),
+        ));
+    }
+
+    let bb = [0.0, 0.0, 0.0];
+    let stack_top = [0.0, g.stack_mm, 0.0];
+    let head_top = [g.reach_mm, g.stack_mm, 0.0];
+
+    let hta = g.head_tube_angle_deg.to_radians();
+    let head_bottom = [
+        head_top[0] + g.head_tube_length_mm * hta.cos(),
+        head_top[1] - g.head_tube_length_mm * hta.sin(),
+        0.0,
+    ];
+
+    // Seat-tube axis through the BB, evaluated at the stack datum height.
+    let sta = g.seat_tube_angle_deg.to_radians();
+    let seat_axis_at_stack = [-g.stack_mm / sta.tan(), g.stack_mm, 0.0];
+
+    // ETT is a horizontal datum and is intentionally independent from the
+    // seat-axis intersection because published bicycle geometry conventions
+    // can use different tube/axis reference points.
+    let ett_start = [head_top[0] - g.effective_top_tube_mm, head_top[1], 0.0];
+
+    let rear_dx = (g.chainstay_mm.powi(2) - g.bb_drop_mm.powi(2)).sqrt();
+    let rear_axle = [-rear_dx, g.bb_drop_mm, 0.0];
+    let bb_drop_top = [0.0, g.bb_drop_mm, 0.0];
+
+    let segments = vec![
+        ReferenceSegment { kind: ReferenceKind::Stack, start: bb, end: stack_top },
+        ReferenceSegment { kind: ReferenceKind::Reach, start: stack_top, end: head_top },
+        ReferenceSegment { kind: ReferenceKind::HeadTube, start: head_top, end: head_bottom },
+        ReferenceSegment { kind: ReferenceKind::SeatTubeAxis, start: bb, end: seat_axis_at_stack },
+        ReferenceSegment { kind: ReferenceKind::EffectiveTopTube, start: ett_start, end: head_top },
+        ReferenceSegment { kind: ReferenceKind::Chainstay, start: bb, end: rear_axle },
+        ReferenceSegment { kind: ReferenceKind::BbDrop, start: bb, end: bb_drop_top },
+    ];
+
+    Ok(ReferenceSkeleton {
+        bb_center: bb,
+        head_tube_top: head_top,
+        head_tube_bottom: head_bottom,
+        rear_axle,
+        front_axle: None,
+        wheel_radius_mm: None,
+        segments,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeometryField {
     Stack,
@@ -406,6 +494,7 @@ pub enum DomainError {
         reason: &'static str,
     },
     NoActiveFrame,
+    InvalidReferenceGeometry(String),
 }
 
 impl fmt::Display for DomainError {
@@ -419,7 +508,8 @@ impl fmt::Display for DomainError {
             Self::InvalidValue { field, value, reason } => {
                 write!(f, "invalid {} value {value}: {reason}", field.label())
             }
-            Self::NoActiveFrame => f.write_str("no active VYNDI frame; run VY_FRAME_NEW <SIZE>"),
+            Self::NoActiveFrame => f.write_str("no active VYNDI frame; run VY_NEW_<SIZE>"),
+            Self::InvalidReferenceGeometry(message) => f.write_str(message),
         }
     }
 }
