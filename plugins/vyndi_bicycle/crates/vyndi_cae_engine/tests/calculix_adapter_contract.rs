@@ -74,7 +74,10 @@ fn calculix_adapter_emits_deterministic_composite_shell_deck_when_inputs_are_com
     assert!(deck.input_text.contains("*NODE"));
     assert!(deck.input_text.contains("*ELEMENT, TYPE=S8R, ELSET=FRAME"));
     assert!(deck.input_text.contains("*ELASTIC, TYPE=ENGINEERING CONSTANTS"));
+    assert!(deck.input_text.contains("*ORIENTATION, NAME=PLY_OR_001"));
+    assert!(deck.input_text.contains("3, 45.000000000"));
     assert!(deck.input_text.contains("*SHELL SECTION, ELSET=FRAME, COMPOSITE"));
+    assert!(deck.input_text.contains("0.224000000, , TEST_UD, PLY_OR_001"));
     assert!(deck.input_text.contains("*NSET, NSET=FIXED"));
     assert!(deck.input_text.contains("*NSET, NSET=LOAD"));
     assert!(deck.input_text.contains("*BOUNDARY"));
