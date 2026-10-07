@@ -81,3 +81,42 @@ fn material_status_reports_imported_toray_reference_cards_without_claiming_readi
     assert!(reply.message.contains("SUPPLIER_REFERENCE"));
     assert!(reply.message.contains("NOT_SOLVER_READY"));
 }
+
+
+#[test]
+fn laminate_status_reports_m_size_seed_without_enabling_optional_k75_patches() {
+    let reply = execute_cae_command("VY_LAMINATE_STATUS", GEOMETRY_AUTHORITY_REV).unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("M_DT"));
+    assert!(reply.message.contains("7 plies"));
+    assert!(reply.message.contains("1.578 mm"));
+    assert!(reply.message.contains("DT-P6=PARTIAL_SPAN"));
+    assert!(reply.message.contains("K75_R5_R6=INACTIVE"));
+    assert!(reply.message.contains("DEVELOPMENT_ONLY"));
+}
+
+#[test]
+fn mesh_status_exposes_open_convergence_and_hotspot_registry_without_inventing_size() {
+    let reply = execute_cae_command("VY_MESH_STATUS", GEOMETRY_AUTHORITY_REV).unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("M_SHELL_FEA=OPEN"));
+    assert!(reply.message.contains("CONVERGENCE=OPEN"));
+    assert!(reply.message.contains("TARGET_SIZE=USER_GOVERNED"));
+    assert!(reply.message.contains("HT_DT_SADDLE"));
+    assert!(reply.message.contains("DT_BB_TRANSITION"));
+}
+
+#[test]
+fn solver_status_reports_calculix_adapter_ready_but_run_blocked() {
+    let reply = execute_cae_command("VY_SOLVER_STATUS", GEOMETRY_AUTHORITY_REV).unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Info);
+    assert!(reply.message.contains("CalculiX"));
+    assert!(reply.message.contains("ADAPTER_READY"));
+    assert!(reply.message.contains("RUN_BLOCKED"));
+    assert!(reply.message.contains("governed mesh"));
+    assert!(reply.message.contains("loads"));
+    assert!(reply.message.contains("boundary conditions"));
+}
