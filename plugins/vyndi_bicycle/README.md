@@ -114,3 +114,37 @@ This draws five governed centerlines on the dedicated `VYNDI_FRAME_CENTERLINE` l
 The command also reports the signed ETT/STA closure residual at the stack plane. ETT and STA remain independent authority datums; neither is silently moved to force a cosmetic closure.
 
 The DSS+ seatstay is not generated yet because its drop/junction location is still pending authority. Front axle and wheel geometry also remain unresolved. Stage-3 reference geometry is now generated on the separate `VYNDI_REFERENCE` layer.
+
+
+## Integrated CAE / FEA foundation — v0.5
+
+The consolidated integration branch now includes a solver-neutral CAE engine at `crates/vyndi_cae_engine`.
+
+Current live commands:
+
+```text
+VY_CAE_STATUS
+VY_FEA_CASES
+VY_CAE_VALIDATE
+VY_FAILURE_CRITERIA
+VY_CAE_PIPELINE
+```
+
+The CAE engine currently governs:
+
+- orthotropic material-card authority states
+- solver-readiness gates for required material properties
+- laminate / ply validation and total thickness
+- shell / solid / mixed mesh contracts
+- mesh hash and convergence qualification fields
+- standard bicycle FEA case registry
+- independent load and boundary-condition authority
+- Tsai-Wu, Hashin and Max Stress criterion identities
+- replaceable external solver-adapter interface
+- solver input hash / version provenance
+- stress, strain, displacement and failure-index result envelope
+- VEDM-style analysis evidence requirements
+
+No numeric load magnitude, boundary condition, material allowable or solver result is invented merely to make the pipeline appear complete.
+
+The full design is documented in `docs/CAE_ARCHITECTURE.md`.
