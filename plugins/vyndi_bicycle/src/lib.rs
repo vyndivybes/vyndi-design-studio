@@ -91,6 +91,12 @@ impl CadModule for VyndiModule {
                             icon: IconKind::Glyph("R"),
                             event: ModuleEvent::Command("VY_REGEN".to_string()),
                         }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_BREP_STATUS",
+                            label: "3D Gate",
+                            icon: IconKind::Glyph("3"),
+                            event: ModuleEvent::Command("VY_BREP_STATUS".to_string()),
+                        }),
                     ],
                 },
                 RibbonGroup {
@@ -368,6 +374,9 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
     }
 
     let reply = match name.as_str() {
+        "VY_BREP_STATUS" => CommandReply::info(
+            "3D/BRep gate | K75_PROFILE=DEFINED | DT_AXIS=DEFINED | DT_HT_RAISE=8.0mm_CONTROLLED | SECTION_ORIGIN=OPEN | G1_G2_NODE_LOFT=OPEN | EXACT_BREP_CLEARANCE=OPEN | MONOCOQUE_3D=BLOCKED | development STEP/BRep remains external evidence, not runtime authority"
+        ),
         "VY_STATUS" => {
             if tokens.len() != 1 {
                 CommandReply::error("usage: VY_STATUS")
