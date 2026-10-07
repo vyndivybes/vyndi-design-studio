@@ -1,19 +1,25 @@
 //! VYNDI bicycle engineering add-on for OpenCADStudio.
 //!
-//! This crate is intentionally isolated from the OpenCADStudio host. Bicycle
-//! domain behavior belongs here (or in domain-engine crates), while the CAD
-//! host remains upstream-compatible.
+//! OpenCADStudio remains the CAD host. Bicycle authority, working geometry,
+//! validation and later frame-generation behavior stay in VYNDI-owned layers.
+
+use std::str::FromStr;
+use std::sync::Mutex;
 
 use ocs_plugin_api::host::{BuiltinPlugin, HostApi};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
+use vyndi_geometry_engine::{
+    fork_offset_for, geometry_for, wheel_envelope, FrameGeometry, FrameSession, FrameSize,
+    GeometryField, GEOMETRY_AUTHORITY_REV,
+};
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.1.0",
+    version: "0.2.0",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
@@ -35,27 +41,326 @@ impl CadModule for VyndiModule {
     }
 
     fn title(&self) -> &'static str {
-        "VYNDI Bicycle"
+        "VYNDI Bicycle Design"
     }
 
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         static GROUPS: std::sync::OnceLock<Vec<RibbonGroup>> = std::sync::OnceLock::new();
 
         GROUPS.get_or_init(|| {
-            vec![RibbonGroup {
-                title: "Engineering",
-                tools: vec![RibbonItem::LargeTool(ToolDef {
-                    id: "VY_STATUS",
-                    label: "Status",
-                    icon: IconKind::Glyph("V"),
-                    event: ModuleEvent::Command("VY_STATUS".to_string()),
-                })],
-            }]
+            vec![
+                RibbonGroup {
+                    title: "Frame",
+                    tools: vec![
+                        size_tool("VY_NEW_XS", "New XS", "XS", "VY_FRAME_NEW XS"),
+                        size_tool("VY_NEW_S", "New S", "S", "VY_FRAME_NEW S"),
+                        size_tool("VY_NEW_M", "New M", "M", "VY_FRAME_NEW M"),
+                        size_tool("VY_NEW_L", "New L", "L", "VY_FRAME_NEW L"),
+                        size_tool("VY_NEW_XL", "New XL", "XL", "VY_FRAME_NEW XL"),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_GEOMETRY",
+                            label: "Geometry",
+                            icon: IconKind::Glyph("G"),
+                            event: ModuleEvent::Command("VY_GEOMETRY".to_string()),
+                        }),
+                    ],
+                },
+                RibbonGroup {
+                    title: "Validation",
+                    tools: vec![
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_WHEEL_ENVELOPE",
+                            label: "Wheel Envelope",
+                            icon: IconKind::Glyph("O"),
+                            event: ModuleEvent::Command("VY_WHEEL_ENVELOPE".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_CLEARANCE_CHECK",
+                            label: "Clearance",
+                            icon: IconKind::Glyph("C"),
+                            event: ModuleEvent::Command("VY_CLEARANCE_CHECK".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_FRAME_VALIDATE",
+                            label: "Validate",
+                            icon: IconKind::Glyph("✓"),
+                            event: ModuleEvent::Command("VY_FRAME_VALIDATE".to_string()),
+                        }),
+                    ],
+                },
+                RibbonGroup {
+                    title: "System",
+                    tools: vec![RibbonItem::LargeTool(ToolDef {
+                        id: "VY_STATUS",
+                        label: "Status",
+                        icon: IconKind::Glyph("V"),
+                        event: ModuleEvent::Command("VY_STATUS".to_string()),
+                    })],
+                },
+            ]
         })
     }
 }
 
-struct VyndiPlugin;
+fn size_tool(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    command: &'static str,
+) -> RibbonItem {
+    RibbonItem::LabeledTool(ToolDef {
+        id,
+        label,
+        icon: IconKind::Glyph(glyph),
+        event: ModuleEvent::Command(command.to_string()),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandLevel {
+    Info,
+    Output,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandReply {
+    pub level: CommandLevel,
+    pub message: String,
+}
+
+impl CommandReply {
+    fn info(message: impl Into<String>) -> Self {
+        Self {
+            level: CommandLevel::Info,
+            message: message.into(),
+        }
+    }
+
+    fn output(message: impl Into<String>) -> Self {
+        Self {
+            level: CommandLevel::Output,
+            message: message.into(),
+        }
+    }
+
+    fn error(message: impl Into<String>) -> Self {
+        Self {
+            level: CommandLevel::Error,
+            message: message.into(),
+        }
+    }
+}
+
+/// Execute one VYNDI command against the per-plugin working frame session.
+///
+/// Returns `None` for commands outside the VYNDI namespace so OpenCADStudio
+/// can continue routing them normally.
+pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<CommandReply> {
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    let Some(raw_name) = tokens.first() else {
+        return None;
+    };
+    let name = raw_name.to_ascii_uppercase();
+
+    let reply = match name.as_str() {
+        "VY_STATUS" => {
+            if tokens.len() != 1 {
+                CommandReply::error("usage: VY_STATUS")
+            } else if let Some(design) = session.current() {
+                CommandReply::info(format!(
+                    "VYNDI Bicycle Design ready | authority={} | active_size={} | working_status={}",
+                    GEOMETRY_AUTHORITY_REV,
+                    design.size,
+                    if design.is_modified() { "MODIFIED" } else { "FROZEN_BASELINE" }
+                ))
+            } else {
+                CommandReply::info(format!(
+                    "VYNDI Bicycle Design ready | authority={} | active_frame=NONE",
+                    GEOMETRY_AUTHORITY_REV
+                ))
+            }
+        }
+        "VY_FRAME_NEW" => {
+            if tokens.len() != 2 {
+                CommandReply::error("usage: VY_FRAME_NEW <XS|S|M|L|XL>")
+            } else {
+                match FrameSize::from_str(tokens[1]) {
+                    Ok(size) => {
+                        let design = session.new_frame(size);
+                        CommandReply::output(format!(
+                            "New VYNDI {} working frame created from frozen authority {} | {}",
+                            size,
+                            GEOMETRY_AUTHORITY_REV,
+                            format_geometry(&design.working)
+                        ))
+                    }
+                    Err(error) => CommandReply::error(error.to_string()),
+                }
+            }
+        }
+        "VY_FRAME_EDIT" => {
+            if tokens.len() < 2 {
+                CommandReply::error(
+                    "usage: VY_FRAME_EDIT FIELD=VALUE [FIELD=VALUE ...] | fields: STACK REACH HT STA HTA ETT CS BB_DROP",
+                )
+            } else {
+                let mut edits = Vec::with_capacity(tokens.len() - 1);
+                let mut parse_error = None;
+                for assignment in &tokens[1..] {
+                    let Some((field_text, value_text)) = assignment.split_once('=') else {
+                        parse_error = Some(format!(
+                            "invalid assignment '{assignment}'; expected FIELD=VALUE"
+                        ));
+                        break;
+                    };
+                    let field = match GeometryField::from_str(field_text) {
+                        Ok(field) => field,
+                        Err(error) => {
+                            parse_error = Some(error.to_string());
+                            break;
+                        }
+                    };
+                    let value = match value_text.parse::<f64>() {
+                        Ok(value) => value,
+                        Err(_) => {
+                            parse_error = Some(format!(
+                                "invalid numeric value '{value_text}' for {}",
+                                field.label()
+                            ));
+                            break;
+                        }
+                    };
+                    edits.push((field, value));
+                }
+
+                if let Some(error) = parse_error {
+                    CommandReply::error(error)
+                } else {
+                    match session.edit_many(&edits) {
+                        Ok(()) => {
+                            let design = session.current().expect("edit requires active frame");
+                            CommandReply::output(format!(
+                                "Working {} geometry updated; frozen authority unchanged | {}",
+                                design.size,
+                                format_geometry(&design.working)
+                            ))
+                        }
+                        Err(error) => CommandReply::error(error.to_string()),
+                    }
+                }
+            }
+        }
+        "VY_GEOMETRY" => {
+            if tokens.len() > 2 {
+                CommandReply::error("usage: VY_GEOMETRY [XS|S|M|L|XL]")
+            } else if tokens.len() == 2 {
+                match FrameSize::from_str(tokens[1]) {
+                    Ok(size) => CommandReply::output(format_authority_geometry(size)),
+                    Err(error) => CommandReply::error(error.to_string()),
+                }
+            } else {
+                match session.current() {
+                    Some(design) => CommandReply::output(format!(
+                        "VYNDI {} working geometry | authority={} | working_status={} | {} | fork_offset={:.1} mm CANDIDATE",
+                        design.size,
+                        GEOMETRY_AUTHORITY_REV,
+                        if design.is_modified() { "MODIFIED" } else { "FROZEN_BASELINE" },
+                        format_geometry(&design.working),
+                        fork_offset_for(design.size).value_mm
+                    )),
+                    None => CommandReply::error(
+                        "no active VYNDI frame; run VY_FRAME_NEW <SIZE> or VY_GEOMETRY <SIZE>",
+                    ),
+                }
+            }
+        }
+        "VY_WHEEL_ENVELOPE" => {
+            if tokens.len() != 1 {
+                CommandReply::error("usage: VY_WHEEL_ENVELOPE")
+            } else {
+                let envelope = wheel_envelope();
+                CommandReply::output(format!(
+                    "Wheel envelope authority | tyre_width_basis={:.1} mm | wheel_diameter=UNRESOLVED | wheel_radius=UNRESOLVED",
+                    envelope.tyre_width_basis_mm
+                ))
+            }
+        }
+        "VY_CLEARANCE_CHECK" => {
+            if tokens.len() != 1 {
+                CommandReply::error("usage: VY_CLEARANCE_CHECK")
+            } else if let Some(design) = session.current() {
+                let envelope = wheel_envelope();
+                CommandReply::info(format!(
+                    "PENDING_CAD_GEOMETRY | size={} | tyre_width_basis={:.1} mm | spatial clearance PASS is not asserted until wheel diameter/radius and CAD interference measurements are available",
+                    design.size,
+                    envelope.tyre_width_basis_mm
+                ))
+            } else {
+                CommandReply::error("no active VYNDI frame; run VY_FRAME_NEW <SIZE>")
+            }
+        }
+        "VY_FRAME_VALIDATE" => {
+            if tokens.len() != 1 {
+                CommandReply::error("usage: VY_FRAME_VALIDATE")
+            } else {
+                match session.validate() {
+                    Ok(report) => {
+                        let deviations = if report.deviations.is_empty() {
+                            "none".to_string()
+                        } else {
+                            report.deviations.join("; ")
+                        };
+                        CommandReply::info(format!(
+                            "MODEL_VALID | NOT_RELEASE_READY | deviations=[{}] | unresolved=[{}] | candidates=[{}]",
+                            deviations,
+                            report.unresolved.join("; "),
+                            report.candidates.join("; ")
+                        ))
+                    }
+                    Err(error) => CommandReply::error(error.to_string()),
+                }
+            }
+        }
+        _ if name.starts_with("VY_") => {
+            CommandReply::error(format!("unknown VYNDI command '{raw_name}'"))
+        }
+        _ => return None,
+    };
+
+    Some(reply)
+}
+
+fn format_authority_geometry(size: FrameSize) -> String {
+    let geometry = geometry_for(size);
+    let offset = fork_offset_for(size);
+    format!(
+        "VYNDI {} frozen geometry | authority={} | {} | fork_offset={:.1} mm CANDIDATE",
+        size,
+        GEOMETRY_AUTHORITY_REV,
+        format_geometry(&geometry),
+        offset.value_mm
+    )
+}
+
+fn format_geometry(g: &FrameGeometry) -> String {
+    format!(
+        "stack={:.1} mm | reach={:.1} mm | HT={:.1} mm | STA={:.1} deg | HTA={:.1} deg | ETT={:.1} mm | CS={:.1} mm | BB_drop={:.1} mm",
+        g.stack_mm,
+        g.reach_mm,
+        g.head_tube_length_mm,
+        g.seat_tube_angle_deg,
+        g.head_tube_angle_deg,
+        g.effective_top_tube_mm,
+        g.chainstay_mm,
+        g.bb_drop_mm
+    )
+}
+
+#[derive(Debug, Default)]
+struct VyndiPlugin {
+    session: Mutex<FrameSession>,
+}
 
 impl BuiltinPlugin for VyndiPlugin {
     fn manifest(&self) -> &'static PluginManifest {
@@ -67,14 +372,28 @@ impl BuiltinPlugin for VyndiPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
-        match cmd {
-            "VY_STATUS" => {
-                host.push_info("VYNDI Bicycle Design plugin ready");
-                true
+        let mut session = match self.session.lock() {
+            Ok(session) => session,
+            Err(_) => {
+                if cmd.trim().to_ascii_uppercase().starts_with("VY_") {
+                    host.push_error("VYNDI geometry session lock failed");
+                    return true;
+                }
+                return false;
             }
-            _ => false,
+        };
+
+        let Some(reply) = execute_vyndi_command(&mut session, cmd) else {
+            return false;
+        };
+
+        match reply.level {
+            CommandLevel::Info => host.push_info(&reply.message),
+            CommandLevel::Output => host.push_output(&reply.message),
+            CommandLevel::Error => host.push_error(&reply.message),
         }
+        true
     }
 }
 
-ocs_plugin_api::export_plugin!(VyndiPlugin);
+ocs_plugin_api::export_plugin!(VyndiPlugin::default());
