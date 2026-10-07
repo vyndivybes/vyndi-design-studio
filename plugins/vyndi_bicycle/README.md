@@ -1,26 +1,59 @@
 # VYNDI Bicycle Design plugin
 
-This directory is the VYNDI-specific bicycle engineering integration layer for
-OpenCADStudio.
+This directory is the VYNDI-specific bicycle engineering integration layer for OpenCADStudio.
 
 ## Boundary
 
 - OpenCADStudio remains the CAD host.
 - VYNDI bicycle commands use the `VY_` prefix.
 - VYNDI frame records use the `VYNDI_FRAME` XDATA application id.
-- Bicycle engineering logic should live in this plugin or independent domain
-  engine crates, not in OpenCADStudio core.
-- Upstream CAD changes should be pulled from `HakanSeven12/OpenCADStudio`
-  instead of duplicated into VYNDI code.
+- Bicycle engineering logic lives in this plugin or independent domain-engine crates, not in OpenCADStudio core.
+- Upstream CAD changes should be pulled from `HakanSeven12/OpenCADStudio` instead of duplicated into VYNDI code.
 
-## Stage 1 qualification
+## Stage 2 geometry authority
 
-From this directory:
+The pure Rust crate at `crates/vyndi_geometry_engine` owns the current geometry-domain contract.
 
-```powershell
-cargo test
-cargo build --release
+- Frozen authority: `VEDM-301 Rev 5.3.8`
+- Sizes: XS / S / M / L / XL
+- Frozen fields: stack, reach, head-tube length, seat-tube angle, head-tube angle, effective top tube, chainstay, BB drop
+- Fork offsets remain candidate values and are never reported as frozen.
+- Wheelbase and fork axle-to-crown remain unresolved in the current authority and are not invented.
+- Tyre-width basis: 35 mm; wheel diameter/radius remain unresolved until authoritative data closes them.
+- Working edits are isolated from the frozen authority and multi-field edits are transactional.
+
+## Commands
+
+```text
+VY_STATUS
+VY_FRAME_NEW <XS|S|M|L|XL>
+VY_FRAME_EDIT FIELD=VALUE [FIELD=VALUE ...]
+VY_GEOMETRY [XS|S|M|L|XL]
+VY_WHEEL_ENVELOPE
+VY_CLEARANCE_CHECK
+VY_FRAME_VALIDATE
 ```
 
-The initial qualification proves the plugin contract, namespace and ribbon
-identity before frame-generation behavior is introduced.
+Edit-field aliases:
+
+```text
+STACK
+REACH
+HT / HEAD_TUBE_LENGTH
+STA / SEAT_TUBE_ANGLE
+HTA / HEAD_TUBE_ANGLE
+ETT / EFFECTIVE_TOP_TUBE
+CS / CHAINSTAY
+BB / BB_DROP
+```
+
+`VY_CLEARANCE_CHECK` intentionally returns `PENDING_CAD_GEOMETRY` in Stage 2. It does not assert a false clearance pass before the CAD wheel envelope and interference measurements exist.
+
+## Qualification
+
+From `plugins/vyndi_bicycle`:
+
+```powershell
+cargo test --workspace
+cargo build --release
+```
