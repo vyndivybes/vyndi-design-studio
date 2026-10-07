@@ -3,7 +3,7 @@ use vyndi_geometry_engine::{
 };
 
 #[test]
-fn new_frame_starts_from_frozen_authority() {
+fn new_frame_starts_from_active_ek75_with_frozen_fit_datums() {
     let mut session = FrameSession::default();
     session.new_frame(FrameSize::M);
 
@@ -11,6 +11,7 @@ fn new_frame_starts_from_frozen_authority() {
     assert_eq!(design.size, FrameSize::M);
     assert_eq!(design.authority.stack_mm, 555.0);
     assert_eq!(design.working.stack_mm, 555.0);
+    assert_eq!(design.authority.status, vyndi_geometry_engine::AuthorityStatus::ActiveDevelopment);
     assert!(!design.is_modified());
 }
 
@@ -46,7 +47,8 @@ fn validation_separates_model_integrity_from_release_readiness() {
     assert!(report.model_valid);
     assert!(!report.release_ready);
     assert!(report.unresolved.iter().any(|item| item.contains("wheelbase")));
-    assert!(report.unresolved.iter().any(|item| item.contains("fork axle-to-crown")));
+    assert!(report.unresolved.iter().any(|item| item.contains("fork")));
+    assert!(report.candidates.iter().any(|item| item.contains("axle-to-crown")));
 }
 
 #[test]
