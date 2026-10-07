@@ -6,20 +6,20 @@
 use std::str::FromStr;
 use std::sync::Mutex;
 
-use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, HostApi};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, HostApi, HostSettingValue, LayerConfig};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
 };
 use vyndi_geometry_engine::{
-    fork_offset_for, geometry_for, reference_skeleton, wheel_envelope, DomainError, FrameGeometry,
-    FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
+    fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
+    DomainError, FrameGeometry, FrameSession, FrameSize, GeometryField, GEOMETRY_AUTHORITY_REV,
 };
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.3.0",
+    version: "0.4.0",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
@@ -68,6 +68,12 @@ impl CadModule for VyndiModule {
                             label: "Draw Ref",
                             icon: IconKind::Glyph("R"),
                             event: ModuleEvent::Command("VY_DRAW_REF".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_DRAW_FRAME",
+                            label: "Draw Frame",
+                            icon: IconKind::Glyph("F"),
+                            event: ModuleEvent::Command("VY_DRAW_FRAME".to_string()),
                         }),
                     ],
                 },
@@ -403,6 +409,69 @@ pub fn reference_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainE
         .collect())
 }
 
+
+/// Convert the governed frame-centerline study into ordinary host LINE commands.
+pub fn frame_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError> {
+    let study = frame_centerline_study(g)?;
+    Ok(study
+        .members
+        .into_iter()
+        .map(|member| {
+            format!(
+                "LINE {:.6},{:.6} {:.6},{:.6}",
+                member.start[0],
+                member.start[1],
+                member.end[0],
+                member.end[1]
+            )
+        })
+        .collect())
+}
+
+fn run_lines_on_layer(
+    host: &mut dyn HostApi,
+    layer: &str,
+    commands: Vec<String>,
+) -> Result<i64, String> {
+    let previous = match host.system_variable("CLAYER") {
+        Some(HostSettingValue::Text(name)) => name,
+        _ => "0".to_string(),
+    };
+
+    let _ = host.add_layer(LayerConfig {
+        name: layer.to_string(),
+        description: Some("VYNDI generated engineering geometry".to_string()),
+        ..Default::default()
+    });
+    host.set_system_variable("CLAYER", HostSettingValue::Text(layer.to_string()))
+        .map_err(|e| format!("cannot select layer {layer}: {e}"))?;
+
+    let result = (|| {
+        let mut created = 0_i64;
+        for line in commands {
+            match host.run_command(CommandRequest::Run { line }) {
+                Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
+                    created += outcome.added;
+                }
+                Ok(outcome) => {
+                    return Err(outcome
+                        .error
+                        .unwrap_or_else(|| format!("host command status={}", outcome.status)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(created)
+    })();
+
+    let restore = host.set_system_variable("CLAYER", HostSettingValue::Text(previous));
+    match (result, restore) {
+        (Ok(created), Ok(_)) => Ok(created),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(format!("geometry created but previous layer could not be restored: {error}")),
+    }
+}
+
 #[derive(Debug, Default)]
 struct VyndiPlugin {
     session: Mutex<FrameSession>,
@@ -418,6 +487,52 @@ impl BuiltinPlugin for VyndiPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        if cmd.trim().eq_ignore_ascii_case("VY_DRAW_FRAME") {
+            let (size, geometry) = {
+                let session = match self.session.lock() {
+                    Ok(session) => session,
+                    Err(_) => {
+                        host.push_error("VYNDI geometry session lock failed");
+                        return true;
+                    }
+                };
+                let Some(design) = session.current() else {
+                    host.push_error("no active VYNDI frame; run VY_NEW_XS, VY_NEW_S, VY_NEW_M, VY_NEW_L, or VY_NEW_XL");
+                    return true;
+                };
+                (design.size, design.working.clone())
+            };
+
+            let study = match frame_centerline_study(&geometry) {
+                Ok(study) => study,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI frame-centerline generation refused: {error}"));
+                    return true;
+                }
+            };
+            let commands = match frame_line_commands(&geometry) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI frame-centerline generation refused: {error}"));
+                    return true;
+                }
+            };
+
+            match run_lines_on_layer(host, "VYNDI_FRAME_CENTERLINE", commands) {
+                Ok(created) => {
+                    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
+                    host.push_output(&format!(
+                        "VYNDI {size} governed frame-centerline study created | entities={created} | ETT/STA closure residual={:.3} mm | DSS+ seatstay=PENDING_AUTHORITY | front_axle=UNRESOLVED",
+                        study.ett_sta_closure_residual_mm
+                    ));
+                }
+                Err(error) => {
+                    host.push_error(&format!("VYNDI frame-centerline generation failed: {error}"));
+                }
+            }
+            return true;
+        }
+
         if cmd.trim().eq_ignore_ascii_case("VY_DRAW_REF") {
             let (size, geometry) = {
                 let session = match self.session.lock() {
@@ -442,34 +557,19 @@ impl BuiltinPlugin for VyndiPlugin {
                 }
             };
 
-            let mut created = 0_i64;
-            for line in commands {
-                match host.run_command(CommandRequest::Run { line }) {
-                    Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
-                        created += outcome.added;
-                    }
-                    Ok(outcome) => {
-                        host.push_error(&format!(
-                            "VYNDI reference generation stopped after {created} entities: {}",
-                            outcome.error.unwrap_or_else(|| format!("host command status={}", outcome.status))
-                        ));
-                        return true;
-                    }
-                    Err(error) => {
-                        host.push_error(&format!(
-                            "VYNDI reference generation stopped after {created} entities: {error}"
-                        ));
-                        return true;
-                    }
+            match run_lines_on_layer(host, "VYNDI_REFERENCE", commands) {
+                Ok(created) => {
+                    let _ = host.run_command(CommandRequest::Run {
+                        line: "ZOOM E".to_string(),
+                    });
+                    host.push_output(&format!(
+                        "VYNDI {size} CAD reference skeleton created | entities={created} | layer=VYNDI_REFERENCE | front_axle=UNRESOLVED | wheel_radius=UNRESOLVED"
+                    ));
+                }
+                Err(error) => {
+                    host.push_error(&format!("VYNDI reference generation failed: {error}"));
                 }
             }
-
-            let _ = host.run_command(CommandRequest::Run {
-                line: "ZOOM E".to_string(),
-            });
-            host.push_output(&format!(
-                "VYNDI {size} CAD reference skeleton created | entities={created} | front_axle=UNRESOLVED | wheel_radius=UNRESOLVED"
-            ));
             return true;
         }
 
