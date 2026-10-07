@@ -542,6 +542,64 @@ impl MeshDefinition {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshConvergencePlan {
+    pub kind: MeshKind,
+    pub levels: Vec<MeshDefinition>,
+    pub qualified: bool,
+}
+
+impl MeshConvergencePlan {
+    pub fn new(kind: MeshKind, base_target_size_mm: f64) -> Result<Self, CaeError> {
+        if !base_target_size_mm.is_finite() || base_target_size_mm <= 0.0 {
+            return Err(CaeError::InvalidMesh(
+                "base mesh target size must be finite and greater than zero".into(),
+            ));
+        }
+        Ok(Self {
+            kind,
+            levels: vec![
+                MeshDefinition::new(kind, base_target_size_mm)?,
+                MeshDefinition::new(kind, base_target_size_mm * 0.75)?,
+                MeshDefinition::new(kind, base_target_size_mm * 0.50)?,
+            ],
+            qualified: false,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshRegionKind {
+    LocalRefinement,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshRegion {
+    pub id: &'static str,
+    pub description: &'static str,
+    pub kind: MeshRegionKind,
+    pub target_size_mm: Option<f64>,
+}
+
+pub fn ek75_hotspot_registry() -> Vec<MeshRegion> {
+    [
+        ("HT_LOWER_BEARING_TO_DT", "Lower HT between IS52 bearing region and raised DT load introduction"),
+        ("HT_DT_SADDLE", "HT/DT saddle and curvature-transition zone"),
+        ("K75_FORWARD_WALL", "Forward K75 wall at closest front-wheel approach"),
+        ("K75_TRAILING_CORNERS", "Kamm truncation corners and rear flat face"),
+        ("DT_WHEEL_RELIEF", "DT free span s=0.15..0.35 wheel-relief region"),
+        ("DT_BB_TRANSITION", "DT/BB transition and local continuity reinforcement"),
+        ("BEARING_OVALISATION", "Bearing-seat ovalisation and steering-torsion transfer"),
+    ]
+    .into_iter()
+    .map(|(id, description)| MeshRegion {
+        id,
+        description,
+        kind: MeshRegionKind::LocalRefinement,
+        target_size_mm: None,
+    })
+    .collect()
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MaterialStrengths {
     pub xt_mpa: f64,
