@@ -37,6 +37,7 @@ VY_GEOMETRY [XS|S|M|L|XL]
 VY_WHEEL_ENVELOPE
 VY_CLEARANCE_CHECK
 VY_FRAME_VALIDATE
+VY_DRAW_REF
 ```
 
 Edit-field aliases:
@@ -52,7 +53,19 @@ CS / CHAINSTAY
 BB / BB_DROP
 ```
 
-`VY_CLEARANCE_CHECK` intentionally returns `PENDING_CAD_GEOMETRY` in Stage 2. It does not assert a false clearance pass before the CAD wheel envelope and interference measurements exist.
+`VY_CLEARANCE_CHECK` intentionally returns `PENDING_CAD_GEOMETRY` until the CAD wheel envelope and interference measurements exist.
+
+## Stage 3 CAD reference skeleton
+
+After creating a working frame, run:
+
+```text
+VY_DRAW_REF
+```
+
+This generates seven ordinary OpenCADStudio LINE entities for the BB datum, stack, reach, head-tube segment, seat-tube axis, effective-top-tube datum, chainstay/rear-axle reference, and BB-drop datum. The rear axle is derived from chainstay length plus BB drop. Front axle and wheel radius remain unresolved and are not drawn.
+
+If OpenCADStudio reports that scripted commands are disabled, enable them once with `SCRIPTCOMMANDS 1` and rerun `VY_DRAW_REF`.
 
 ## Qualification
 
