@@ -65,3 +65,17 @@ fn cae_pipeline_exposes_every_governed_gate_in_order() {
     assert!(reply.message.contains("FAILURE"));
     assert!(reply.message.contains("EVIDENCE"));
 }
+
+
+#[test]
+fn material_status_reports_imported_toray_reference_cards_without_claiming_readiness() {
+    let reply = execute_cae_command("VY_MATERIAL_STATUS", GEOMETRY_AUTHORITY_REV).unwrap();
+
+    assert_eq!(reply.level, CommandLevel::Output);
+    assert!(reply.message.contains("T700S"));
+    assert!(reply.message.contains("T800H"));
+    assert!(reply.message.contains("T300"));
+    assert!(reply.message.contains("M40J"));
+    assert!(reply.message.contains("SUPPLIER_REFERENCE"));
+    assert!(reply.message.contains("NOT_SOLVER_READY"));
+}
