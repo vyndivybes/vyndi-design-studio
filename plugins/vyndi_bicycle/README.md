@@ -93,3 +93,24 @@ VY_FRAME_VALIDATE
 ```
 
 The leading `>` keeps spaces literal until Enter is pressed.
+
+
+## Stage 4 governed frame-centerline study
+
+After creating a working size, run:
+
+```text
+VY_DRAW_FRAME
+```
+
+This draws five governed centerlines on the dedicated `VYNDI_FRAME_CENTERLINE` layer:
+
+- seat-tube axis
+- top-tube ETT datum
+- down tube
+- head tube
+- chainstay
+
+The command also reports the signed ETT/STA closure residual at the stack plane. ETT and STA remain independent authority datums; neither is silently moved to force a cosmetic closure.
+
+The DSS+ seatstay is not generated yet because its drop/junction location is still pending authority. Front axle and wheel geometry also remain unresolved. Stage-3 reference geometry is now generated on the separate `VYNDI_REFERENCE` layer.
