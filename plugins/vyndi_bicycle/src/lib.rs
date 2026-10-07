@@ -628,6 +628,34 @@ fn run_lines_on_layer(
     }
 }
 
+fn draw_persisted_frame(
+    host: &mut dyn HostApi,
+    size: FrameSize,
+    geometry: &FrameGeometry,
+    state: &FrameStateRecord,
+) -> Result<(Vec<Handle>, f64), String> {
+    let study = frame_centerline_study(geometry).map_err(|e| e.to_string())?;
+    let commands = frame_line_commands(geometry).map_err(|e| e.to_string())?;
+    let handles = run_lines_on_layer(host, "VYNDI_FRAME_CENTERLINE", commands)?;
+
+    if let Err(error) = persistence::write_frame_state(host, &handles, state) {
+        for handle in &handles {
+            let _ = host.remove_entity(*handle);
+        }
+        return Err(error);
+    }
+
+    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
+    host.push_output(&format!(
+        "VYNDI {size} E-K75 frame-centerline study created | entities={} | state_hash={} | ETT/STA closure residual={:.3} mm | DSS+ drop={:.1} mm governed | seatstay surface definition still pending | fork/front-end=CANDIDATE",
+        handles.len(),
+        state.hash,
+        study.ett_sta_closure_residual_mm,
+        geometry.dss_seatstay_drop_mm
+    ));
+    Ok((handles, study.ett_sta_closure_residual_mm))
+}
+
 #[derive(Debug, Default)]
 struct VyndiPlugin {
     session: Mutex<FrameSession>,
@@ -652,8 +680,87 @@ impl BuiltinPlugin for VyndiPlugin {
             return true;
         }
 
+        if cmd.trim().eq_ignore_ascii_case("VY_LOAD_STATE") {
+            let state = match persistence::read_frame_state(host) {
+                Ok((state, _)) => state,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI state load failed: {error}"));
+                    return true;
+                }
+            };
+            let mut session = match self.session.lock() {
+                Ok(session) => session,
+                Err(_) => {
+                    host.push_error("VYNDI geometry session lock failed");
+                    return true;
+                }
+            };
+            match session.restore_state(&state) {
+                Ok(design) => host.push_output(&format!(
+                    "VYNDI persisted state loaded | size={} | authority={} | hash={} | {}",
+                    design.size,
+                    state.authority_revision,
+                    state.hash,
+                    format_geometry(&design.working)
+                )),
+                Err(error) => host.push_error(&format!("VYNDI state load refused: {error}")),
+            }
+            return true;
+        }
+
+        if cmd.trim().eq_ignore_ascii_case("VY_REGEN") {
+            let (state, old_handles) = match persistence::read_frame_state(host) {
+                Ok(value) => value,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI regeneration refused: {error}"));
+                    return true;
+                }
+            };
+
+            let (size, geometry, new_state) = {
+                let mut session = match self.session.lock() {
+                    Ok(session) => session,
+                    Err(_) => {
+                        host.push_error("VYNDI geometry session lock failed");
+                        return true;
+                    }
+                };
+                if let Err(error) = session.restore_state(&state) {
+                    host.push_error(&format!("VYNDI regeneration refused: {error}"));
+                    return true;
+                }
+                let design = session.current().expect("restored frame");
+                (
+                    design.size,
+                    design.working.clone(),
+                    FrameStateRecord::from_design(design),
+                )
+            };
+
+            let (new_handles, _) = match draw_persisted_frame(host, size, &geometry, &new_state) {
+                Ok(value) => value,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI regeneration failed before replacing prior geometry: {error}"));
+                    return true;
+                }
+            };
+
+            let mut removed = 0usize;
+            for handle in old_handles {
+                if !new_handles.contains(&handle) && host.remove_entity(handle) {
+                    removed += 1;
+                }
+            }
+            host.push_info(&format!(
+                "VYNDI regeneration complete | replaced_entities={removed} | new_entities={} | state_hash={}",
+                new_handles.len(),
+                new_state.hash
+            ));
+            return true;
+        }
+
         if cmd.trim().eq_ignore_ascii_case("VY_DRAW_FRAME") {
-            let (size, geometry) = {
+            let (size, geometry, state) = {
                 let session = match self.session.lock() {
                     Ok(session) => session,
                     Err(_) => {
@@ -665,35 +772,15 @@ impl BuiltinPlugin for VyndiPlugin {
                     host.push_error("no active VYNDI frame; run VY_NEW_XS, VY_NEW_S, VY_NEW_M, VY_NEW_L, or VY_NEW_XL");
                     return true;
                 };
-                (design.size, design.working.clone())
+                (
+                    design.size,
+                    design.working.clone(),
+                    FrameStateRecord::from_design(design),
+                )
             };
 
-            let study = match frame_centerline_study(&geometry) {
-                Ok(study) => study,
-                Err(error) => {
-                    host.push_error(&format!("VYNDI frame-centerline generation refused: {error}"));
-                    return true;
-                }
-            };
-            let commands = match frame_line_commands(&geometry) {
-                Ok(commands) => commands,
-                Err(error) => {
-                    host.push_error(&format!("VYNDI frame-centerline generation refused: {error}"));
-                    return true;
-                }
-            };
-
-            match run_lines_on_layer(host, "VYNDI_FRAME_CENTERLINE", commands) {
-                Ok(created) => {
-                    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
-                    host.push_output(&format!(
-                        "VYNDI {size} governed frame-centerline study created | entities={created} | ETT/STA closure residual={:.3} mm | DSS+ seatstay=PENDING_AUTHORITY | front_axle=UNRESOLVED",
-                        study.ett_sta_closure_residual_mm
-                    ));
-                }
-                Err(error) => {
-                    host.push_error(&format!("VYNDI frame-centerline generation failed: {error}"));
-                }
+            if let Err(error) = draw_persisted_frame(host, size, &geometry, &state) {
+                host.push_error(&format!("VYNDI frame-centerline generation failed: {error}"));
             }
             return true;
         }
@@ -728,7 +815,8 @@ impl BuiltinPlugin for VyndiPlugin {
                         line: "ZOOM E".to_string(),
                     });
                     host.push_output(&format!(
-                        "VYNDI {size} CAD reference skeleton created | entities={created} | layer=VYNDI_REFERENCE | front_axle=UNRESOLVED | wheel_radius=UNRESOLVED"
+                        "VYNDI {size} CAD reference skeleton created | entities={} | layer=VYNDI_REFERENCE | tyre_radius=344.7 mm CANDIDATE | front_axle all-size release geometry pending",
+                        created.len()
                     ));
                 }
                 Err(error) => {
