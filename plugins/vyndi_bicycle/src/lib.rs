@@ -52,11 +52,11 @@ impl CadModule for VyndiModule {
                 RibbonGroup {
                     title: "Frame",
                     tools: vec![
-                        size_tool("VY_NEW_XS", "New XS", "XS", "VY_FRAME_NEW XS"),
-                        size_tool("VY_NEW_S", "New S", "S", "VY_FRAME_NEW S"),
-                        size_tool("VY_NEW_M", "New M", "M", "VY_FRAME_NEW M"),
-                        size_tool("VY_NEW_L", "New L", "L", "VY_FRAME_NEW L"),
-                        size_tool("VY_NEW_XL", "New XL", "XL", "VY_FRAME_NEW XL"),
+                        size_tool("VY_NEW_XS", "New XS", "XS", "VY_NEW_XS"),
+                        size_tool("VY_NEW_S", "New S", "S", "VY_NEW_S"),
+                        size_tool("VY_NEW_M", "New M", "M", "VY_NEW_M"),
+                        size_tool("VY_NEW_L", "New L", "L", "VY_NEW_L"),
+                        size_tool("VY_NEW_XL", "New XL", "XL", "VY_NEW_XL"),
                         RibbonItem::LargeTool(ToolDef {
                             id: "VY_GEOMETRY",
                             label: "Geometry",
@@ -162,6 +162,27 @@ pub fn execute_vyndi_command(session: &mut FrameSession, cmd: &str) -> Option<Co
         return None;
     };
     let name = raw_name.to_ascii_uppercase();
+
+    let alias_size = match name.as_str() {
+        "VY_NEW_XS" => Some(FrameSize::Xs),
+        "VY_NEW_S" => Some(FrameSize::S),
+        "VY_NEW_M" => Some(FrameSize::M),
+        "VY_NEW_L" => Some(FrameSize::L),
+        "VY_NEW_XL" => Some(FrameSize::Xl),
+        _ => None,
+    };
+    if let Some(size) = alias_size {
+        if tokens.len() != 1 {
+            return Some(CommandReply::error(format!("usage: {name}")));
+        }
+        let design = session.new_frame(size);
+        return Some(CommandReply::output(format!(
+            "New VYNDI {} working frame created from frozen authority {} | {}",
+            size,
+            GEOMETRY_AUTHORITY_REV,
+            format_geometry(&design.working)
+        )));
+    }
 
     let reply = match name.as_str() {
         "VY_STATUS" => {
