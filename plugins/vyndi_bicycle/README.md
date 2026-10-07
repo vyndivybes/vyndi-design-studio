@@ -124,6 +124,7 @@ Current live commands:
 
 ```text
 VY_CAE_STATUS
+VY_MATERIAL_STATUS
 VY_FEA_CASES
 VY_CAE_VALIDATE
 VY_FAILURE_CRITERIA
@@ -147,4 +148,4 @@ The CAE engine currently governs:
 
 No numeric load magnitude, boundary condition, material allowable or solver result is invented merely to make the pipeline appear complete.
 
-The full design is documented in `docs/CAE_ARCHITECTURE.md`.
+The full design is documented in `docs/CAE_ARCHITECTURE.md`. The official Toray supplier-reference cards and remaining lamina-data gaps are documented in `docs/TORAY_REFERENCE_CARDS.md`.
