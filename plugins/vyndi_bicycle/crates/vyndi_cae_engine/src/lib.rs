@@ -126,6 +126,22 @@ impl MaterialCard {
         }
     }
 
+    /// Development studies may proceed with fully populated working/assumed
+    /// cards, but the warnings remain visible and release readiness stays blocked.
+    pub fn development_solver_readiness(&self) -> ReadinessReport {
+        let release = self.solver_readiness();
+        ReadinessReport {
+            state: if release.missing.is_empty() {
+                SolverReadiness::Ready
+            } else {
+                SolverReadiness::Blocked
+            },
+            missing: release.missing,
+            assumed: release.assumed,
+            reference_only: release.reference_only,
+        }
+    }
+
     pub fn properties(&self) -> &BTreeMap<String, PropertyValue> {
         &self.properties
     }
@@ -252,11 +268,20 @@ fn supplier_reference_card(
     card
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlyCoverage {
+    FullWrap,
+    PartialSpan,
+    Patch,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ply {
     pub material_id: String,
     pub thickness_mm: f64,
     pub angle_deg: f64,
+    pub label: Option<String>,
+    pub coverage: PlyCoverage,
 }
 
 impl Ply {
@@ -285,7 +310,19 @@ impl Ply {
             material_id,
             thickness_mm,
             angle_deg,
+            label: None,
+            coverage: PlyCoverage::FullWrap,
         })
+    }
+
+    pub fn named(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn with_coverage(mut self, coverage: PlyCoverage) -> Self {
+        self.coverage = coverage;
+        self
     }
 }
 
@@ -316,6 +353,110 @@ impl Laminate {
             .into_iter()
             .collect()
     }
+
+    pub fn full_wrap_thickness_mm(&self) -> f64 {
+        self.plies
+            .iter()
+            .filter(|p| p.coverage == PlyCoverage::FullWrap)
+            .map(|p| p.thickness_mm)
+            .sum()
+    }
+}
+
+
+pub fn ek75_working_material_cards() -> Vec<MaterialCard> {
+    vec![
+        working_ud_card(
+            "WORKING_UD_T700S",
+            "UD-T700S",
+            135_000.0,
+            8_500.0,
+            4_800.0,
+            0.30,
+            2_400.0,
+            1_400.0,
+            60.0,
+            200.0,
+            90.0,
+        ),
+        working_ud_card(
+            "WORKING_UD_T800S",
+            "UD-T800S",
+            145_000.0,
+            9_500.0,
+            5_200.0,
+            0.30,
+            2_500.0,
+            1_500.0,
+            60.0,
+            200.0,
+            90.0,
+        ),
+    ]
+}
+
+fn working_ud_card(
+    id: &str,
+    designation: &str,
+    e1: f64,
+    e2: f64,
+    g12: f64,
+    nu12: f64,
+    xt: f64,
+    xc: f64,
+    yt: f64,
+    yc: f64,
+    s12: f64,
+) -> MaterialCard {
+    let revision = "VEDM-301 Rev 5.3.9 Candidate E-K75 working basis";
+    let source = |method: &str| SourceReference {
+        document: "VEDM-301 Rev 5.3.9 Candidate E-K75 Development Dossier Rev 0.1".into(),
+        revision: revision.into(),
+        method: method.into(),
+        note: "Working engineering definition for controlled development only; not supplier-qualified release allowables.".into(),
+    };
+    let mut card = MaterialCard::new(MaterialIdentity {
+        id: id.into(),
+        supplier: "VYNDI working engineering basis".into(),
+        designation: designation.into(),
+        revision: revision.into(),
+    });
+
+    for (name, value, unit) in [
+        ("E1", e1, "MPa"),
+        ("E2", e2, "MPa"),
+        ("G12", g12, "MPa"),
+        ("NU12", nu12, "1"),
+        ("XT", xt, "MPa"),
+        ("XC", xc, "MPa"),
+        ("YT", yt, "MPa"),
+        ("YC", yc, "MPa"),
+        ("S12", s12, "MPa"),
+    ] {
+        card.set(
+            name,
+            PropertyValue::new(value, unit, PropertyAuthority::Assumed)
+                .with_source(source("controlled working material basis")),
+        )
+        .expect("hard-coded working property is valid");
+    }
+    card
+}
+
+pub fn ek75_m_down_tube_laminate() -> Result<Laminate, CaeError> {
+    let t700 = 0.224;
+    let t800 = 0.229;
+    Laminate::new(vec![
+        Ply::new("UD-T700S", t700, 45.0)?.named("DT-P1"),
+        Ply::new("UD-T800S", t800, 0.0)?.named("DT-P2"),
+        Ply::new("UD-T700S", t700, 90.0)?.named("DT-P3"),
+        Ply::new("UD-T700S", t700, 0.0)?.named("DT-P4"),
+        Ply::new("UD-T700S", t700, -45.0)?.named("DT-P5"),
+        Ply::new("UD-T800S", t800, 0.0)?
+            .named("DT-P6")
+            .with_coverage(PlyCoverage::PartialSpan),
+        Ply::new("UD-T700S", t700, 45.0)?.named("DT-P7"),
+    ])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
