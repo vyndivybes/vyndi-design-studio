@@ -645,7 +645,6 @@ fn run_lines_on_layer(
                         .into_iter()
                         .filter(|handle| !before.iter().any(|existing| existing == handle))
                         .collect();
-                    added.sort_by_key(|handle| handle.value());
                     if added.is_empty() {
                         return Err("host reported geometry creation but no new handle was found".to_string());
                     }
