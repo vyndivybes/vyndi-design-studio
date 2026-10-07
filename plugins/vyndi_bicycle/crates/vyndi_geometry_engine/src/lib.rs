@@ -6,8 +6,36 @@
 use std::fmt;
 use std::str::FromStr;
 
-pub const GEOMETRY_AUTHORITY_REV: &str = "VEDM-301 Rev 5.3.8";
+pub const FROZEN_GEOMETRY_BASELINE_REV: &str = "VEDM-301 Rev 5.3.8";
+pub const ACTIVE_DEVELOPMENT_REV: &str = "VEDM-301 Rev 5.3.9 Candidate E-K75";
+/// Backward-compatible name used by plugin/status surfaces. The active CAD/FEA
+/// branch is E-K75; its rider-fit datums remain inherited from the frozen 5.3.8 baseline.
+pub const GEOMETRY_AUTHORITY_REV: &str = ACTIVE_DEVELOPMENT_REV;
 pub const TYRE_WIDTH_BASIS_MM: f64 = 35.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigurationStatus {
+    FrozenBaseline,
+    ActiveDevelopment,
+    NotReleased,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigurationControl {
+    pub frozen_geometry_baseline: &'static str,
+    pub active_development_branch: &'static str,
+    pub active_status: ConfigurationStatus,
+    pub release_status: ConfigurationStatus,
+}
+
+pub fn configuration_control() -> ConfigurationControl {
+    ConfigurationControl {
+        frozen_geometry_baseline: FROZEN_GEOMETRY_BASELINE_REV,
+        active_development_branch: ACTIVE_DEVELOPMENT_REV,
+        active_status: ConfigurationStatus::ActiveDevelopment,
+        release_status: ConfigurationStatus::NotReleased,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrameSize {
@@ -53,6 +81,7 @@ impl FromStr for FrameSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorityStatus {
     Frozen,
+    ActiveDevelopment,
     Candidate,
     Unresolved,
     WorkingOverride,
@@ -60,16 +89,21 @@ pub enum AuthorityStatus {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameGeometry {
+    /// Active CAD/FEA development configuration.
     pub authority_revision: &'static str,
+    /// Frozen source of the rider-fit / handling datums carried into E-K75.
+    pub frozen_baseline_revision: &'static str,
     pub status: AuthorityStatus,
     pub stack_mm: f64,
     pub reach_mm: f64,
     pub head_tube_length_mm: f64,
+    pub seat_tube_length_mm: f64,
     pub seat_tube_angle_deg: f64,
     pub head_tube_angle_deg: f64,
     pub effective_top_tube_mm: f64,
     pub chainstay_mm: f64,
     pub bb_drop_mm: f64,
+    pub dss_seatstay_drop_mm: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,38 +115,45 @@ pub struct CandidateDimension {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WheelEnvelope {
     pub tyre_width_basis_mm: f64,
+    pub cad_envelope_width_mm: Option<f64>,
     pub wheel_diameter_mm: Option<f64>,
     pub wheel_radius_mm: Option<f64>,
+    pub status: AuthorityStatus,
 }
 
 pub fn wheel_envelope() -> WheelEnvelope {
     WheelEnvelope {
         tyre_width_basis_mm: TYRE_WIDTH_BASIS_MM,
-        wheel_diameter_mm: None,
-        wheel_radius_mm: None,
+        cad_envelope_width_mm: Some(39.0),
+        wheel_diameter_mm: Some(689.4),
+        wheel_radius_mm: Some(344.7),
+        status: AuthorityStatus::Candidate,
     }
 }
 
 pub fn geometry_for(size: FrameSize) -> FrameGeometry {
-    let (stack, reach, ht, sta, hta, ett, chainstay, bb_drop) = match size {
-        FrameSize::Xs => (520.0, 365.0, 85.0, 74.5, 71.0, 518.0, 415.0, 75.0),
-        FrameSize::S => (538.0, 376.0, 100.0, 74.0, 71.5, 532.0, 415.0, 75.0),
-        FrameSize::M => (555.0, 388.0, 120.0, 73.7, 72.0, 548.0, 418.0, 75.0),
-        FrameSize::L => (578.0, 398.0, 145.0, 73.3, 72.3, 563.0, 420.0, 75.0),
-        FrameSize::Xl => (602.0, 408.0, 170.0, 73.0, 72.5, 578.0, 422.0, 75.0),
+    let (stack, reach, ht, st, sta, hta, ett, chainstay, bb_drop, dss_drop) = match size {
+        FrameSize::Xs => (520.0, 365.0, 85.0, 450.0, 74.5, 71.0, 518.0, 415.0, 75.0, 55.0),
+        FrameSize::S => (538.0, 376.0, 100.0, 478.0, 74.0, 71.5, 532.0, 415.0, 75.0, 57.5),
+        FrameSize::M => (555.0, 388.0, 120.0, 505.0, 73.7, 72.0, 548.0, 418.0, 75.0, 60.0),
+        FrameSize::L => (578.0, 398.0, 145.0, 535.0, 73.3, 72.3, 563.0, 420.0, 75.0, 63.0),
+        FrameSize::Xl => (602.0, 408.0, 170.0, 565.0, 73.0, 72.5, 578.0, 422.0, 75.0, 66.0),
     };
 
     FrameGeometry {
-        authority_revision: GEOMETRY_AUTHORITY_REV,
-        status: AuthorityStatus::Frozen,
+        authority_revision: ACTIVE_DEVELOPMENT_REV,
+        frozen_baseline_revision: FROZEN_GEOMETRY_BASELINE_REV,
+        status: AuthorityStatus::ActiveDevelopment,
         stack_mm: stack,
         reach_mm: reach,
         head_tube_length_mm: ht,
+        seat_tube_length_mm: st,
         seat_tube_angle_deg: sta,
         head_tube_angle_deg: hta,
         effective_top_tube_mm: ett,
         chainstay_mm: chainstay,
         bb_drop_mm: bb_drop,
+        dss_seatstay_drop_mm: dss_drop,
     }
 }
 
@@ -129,6 +170,119 @@ pub fn fork_offset_for(size: FrameSize) -> CandidateDimension {
         value_mm,
         status: AuthorityStatus::Candidate,
     }
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForkDevelopmentDatum {
+    pub datum_derived_direct_ac_mm: f64,
+    pub cad_study_min_mm: f64,
+    pub cad_study_max_mm: f64,
+    pub offset_mm: f64,
+    pub status: AuthorityStatus,
+}
+
+pub fn fork_development_for(size: FrameSize) -> ForkDevelopmentDatum {
+    let (derived, min, max, offset) = match size {
+        FrameSize::Xs => (407.2, 408.0, 408.0, 54.8),
+        FrameSize::S => (408.1, 408.0, 408.0, 52.4),
+        FrameSize::M => (403.3, 403.0, 403.0, 50.5),
+        FrameSize::L => (401.0, 400.0, 401.0, 49.9),
+        FrameSize::Xl => (399.5, 400.0, 400.0, 47.8),
+    };
+    ForkDevelopmentDatum {
+        datum_derived_direct_ac_mm: derived,
+        cad_study_min_mm: min,
+        cad_study_max_mm: max,
+        offset_mm: offset,
+        status: AuthorityStatus::Candidate,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReliefStation {
+    pub normalized_station: f64,
+    pub rearward_bias_mm: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ek75DownTubeSpec {
+    pub retained_chord_mm: f64,
+    pub max_lateral_thickness_mm: f64,
+    pub truncation_ratio: f64,
+    pub parent_chord_mm: f64,
+    pub nominal_trailing_face_mm: f64,
+    pub junction_offset_nominal_mm: f64,
+    pub junction_offset_min_mm: f64,
+    pub junction_offset_max_mm: f64,
+    pub static_tyre_gap_min_mm: f64,
+    pub preferred_tyre_gap_min_mm: f64,
+    pub preferred_tyre_gap_max_mm: f64,
+    pub relief: Vec<ReliefStation>,
+}
+
+pub fn ek75_down_tube_spec() -> Ek75DownTubeSpec {
+    Ek75DownTubeSpec {
+        retained_chord_mm: 62.0,
+        max_lateral_thickness_mm: 17.7,
+        truncation_ratio: 0.75,
+        parent_chord_mm: 62.0 / 0.75,
+        nominal_trailing_face_mm: 9.21,
+        junction_offset_nominal_mm: 8.0,
+        junction_offset_min_mm: 6.0,
+        junction_offset_max_mm: 10.0,
+        static_tyre_gap_min_mm: 7.0,
+        preferred_tyre_gap_min_mm: 10.0,
+        preferred_tyre_gap_max_mm: 12.0,
+        relief: vec![
+            ReliefStation { normalized_station: 0.05, rearward_bias_mm: 0.0 },
+            ReliefStation { normalized_station: 0.15, rearward_bias_mm: 2.0 },
+            ReliefStation { normalized_station: 0.25, rearward_bias_mm: 4.0 },
+            ReliefStation { normalized_station: 0.35, rearward_bias_mm: 2.0 },
+            ReliefStation { normalized_station: 0.45, rearward_bias_mm: 0.0 },
+        ],
+    }
+}
+
+/// Closed 2D K75 Kammtail section in local chord/lateral coordinates.
+///
+/// The section is generated from the controlled parent thickness law and cut at
+/// x/C=0.75. The returned polygon closes with an explicit repeated first point.
+pub fn k75_profile_points(samples_per_side: usize) -> Result<Vec<[f64; 2]>, DomainError> {
+    if samples_per_side < 4 {
+        return Err(DomainError::InvalidReferenceGeometry(
+            "K75 profile requires at least 4 samples per side".to_string(),
+        ));
+    }
+    let spec = ek75_down_tube_spec();
+    let c_parent = spec.parent_chord_mm;
+    let t = spec.max_lateral_thickness_mm / c_parent;
+    let x_end = spec.truncation_ratio;
+
+    let half_thickness = |x: f64| {
+        5.0 * t * c_parent * (
+            0.2969 * x.sqrt()
+            - 0.1260 * x
+            - 0.3516 * x.powi(2)
+            + 0.2843 * x.powi(3)
+            - 0.1036 * x.powi(4)
+        )
+    };
+
+    let mut upper = Vec::with_capacity(samples_per_side + 1);
+    for i in 0..=samples_per_side {
+        let xn = x_end * (i as f64) / (samples_per_side as f64);
+        upper.push([xn * c_parent, half_thickness(xn)]);
+    }
+    let mut points = upper;
+    for i in (0..=samples_per_side).rev() {
+        let xn = x_end * (i as f64) / (samples_per_side as f64);
+        points.push([xn * c_parent, -half_thickness(xn)]);
+    }
+    if let Some(first) = points.first().copied() {
+        points.push(first);
+    }
+    Ok(points)
 }
 
 
@@ -214,7 +368,7 @@ pub fn reference_skeleton(g: &FrameGeometry) -> Result<ReferenceSkeleton, Domain
         head_tube_bottom: head_bottom,
         rear_axle,
         front_axle: None,
-        wheel_radius_mm: None,
+        wheel_radius_mm: wheel_envelope().wheel_radius_mm,
         segments,
     })
 }
@@ -401,7 +555,7 @@ impl FrameDesign {
             GeometryField::BbDrop => self.working.bb_drop_mm = value,
         }
 
-        self.working.status = AuthorityStatus::Frozen;
+        self.working.status = AuthorityStatus::ActiveDevelopment;
         if self.working != self.authority {
             self.working.status = AuthorityStatus::WorkingOverride;
         }
@@ -552,14 +706,21 @@ impl FrameSession {
         );
 
         let unresolved = vec![
-            "wheelbase: unresolved in current authority".to_string(),
-            "fork axle-to-crown: unresolved in current authority".to_string(),
+            "wheelbase: final all-size release value unresolved".to_string(),
+            "fork crown/blade surfaces and steering sweep: release closure pending".to_string(),
         ];
-        let fork_offset = fork_offset_for(design.size);
-        let candidates = vec![format!(
-            "fork offset: {:.1} mm (candidate; physical steering/structural validation pending)",
-            fork_offset.value_mm
-        )];
+        let fork = fork_development_for(design.size);
+        let candidates = vec![
+            format!(
+                "fork offset: {:.1} mm (candidate; physical steering/structural validation pending)",
+                fork.offset_mm
+            ),
+            format!(
+                "fork axle-to-crown CAD study: {:.1}-{:.1} mm (candidate; datum-derived direct A-C {:.1} mm)",
+                fork.cad_study_min_mm, fork.cad_study_max_mm, fork.datum_derived_direct_ac_mm
+            ),
+            "E-K75 DT/HT junction +8.0 mm nominal (controlled development sensitivity +6 to +10 mm)".to_string(),
+        ];
 
         Ok(ValidationReport {
             state: ValidationState::ModelValidNotReleaseReady,
