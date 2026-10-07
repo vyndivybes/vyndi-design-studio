@@ -9,10 +9,23 @@ use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropertyAuthority {
+    /// Supplier-controlled specification/allowable data suitable for the
+    /// intended analysis context.
     Supplier,
+    /// Supplier-published reference/typical data explicitly not promoted to a
+    /// design allowable or specification value.
+    SupplierReference,
     Derived,
     Assumed,
     Validated,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceReference {
+    pub document: String,
+    pub revision: String,
+    pub method: String,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +33,7 @@ pub struct PropertyValue {
     pub value: f64,
     pub unit: String,
     pub authority: PropertyAuthority,
+    pub source: Option<SourceReference>,
 }
 
 impl PropertyValue {
@@ -28,7 +42,13 @@ impl PropertyValue {
             value,
             unit: unit.into(),
             authority,
+            source: None,
         }
+    }
+
+    pub fn with_source(mut self, source: SourceReference) -> Self {
+        self.source = Some(source);
+        self
     }
 }
 
@@ -80,24 +100,29 @@ impl MaterialCard {
 
         let mut missing = Vec::new();
         let mut assumed = Vec::new();
+        let mut reference_only = Vec::new();
         for key in REQUIRED {
             match self.properties.get(*key) {
                 None => missing.push(format!("{key} material property missing")),
                 Some(value) if value.authority == PropertyAuthority::Assumed => {
                     assumed.push((*key).to_string())
                 }
+                Some(value) if value.authority == PropertyAuthority::SupplierReference => {
+                    reference_only.push((*key).to_string())
+                }
                 Some(_) => {}
             }
         }
 
         ReadinessReport {
-            state: if missing.is_empty() && assumed.is_empty() {
+            state: if missing.is_empty() && assumed.is_empty() && reference_only.is_empty() {
                 SolverReadiness::Ready
             } else {
                 SolverReadiness::Blocked
             },
             missing,
             assumed,
+            reference_only,
         }
     }
 
@@ -128,6 +153,103 @@ pub struct ReadinessReport {
     pub state: SolverReadiness,
     pub missing: Vec<String>,
     pub assumed: Vec<String>,
+    pub reference_only: Vec<String>,
+}
+
+
+pub fn toray_supplier_reference_cards() -> Vec<MaterialCard> {
+    vec![
+        supplier_reference_card(
+            "TORAY_T700S_TDS_2025",
+            "T700S",
+            "TORAYCA T700S Rev. 11/24/2025",
+            "T700S-Data-Sheet.pdf",
+            134_000.0,
+            2_860.0,
+            1_450.0,
+            81.0,
+            136.0,
+            "Composite properties normalized to 60% fiber volume; cured with epoxy at 130 C. Supplier states data are reference-only and not intended for specification purposes.",
+        ),
+        supplier_reference_card(
+            "TORAY_T800H_TDS_2018",
+            "T800H",
+            "T800H Rev. 1 / 2018-04-13",
+            "T800H-Technical-Data-Sheet-1 (1).pdf",
+            168_000.0,
+            2_920.0,
+            1_550.0,
+            97.0,
+            164.0,
+            "Composite properties normalized to 60% fiber volume; cured with #2592 epoxy at 130 C. Supplier states data are reference-only and not intended for specification purposes.",
+        ),
+        supplier_reference_card(
+            "TORAY_T300_TDS_2025",
+            "T300",
+            "T300 Rev. 2025-04-22",
+            "T300-Technical-Data-Sheet-1 (2).pdf",
+            140_000.0,
+            1_820.0,
+            1_470.0,
+            76.0,
+            95.0,
+            "Composite properties normalized to 60% fiber volume; cured with #2500 epoxy at 130 C. Supplier states data are reference-only and not intended for specification purposes.",
+        ),
+        supplier_reference_card(
+            "TORAY_M40J_TDS_2018",
+            "M40J",
+            "M40J Rev. 1 / 2018-04-13",
+            "M40J-Technical-Data-Sheet-1.pdf",
+            226_000.0,
+            2_500.0,
+            1_270.0,
+            63.0,
+            123.0,
+            "Composite properties normalized to 60% fiber volume; cured with #2592 epoxy at 130 C. Supplier states data are reference-only and not intended for specification purposes.",
+        ),
+    ]
+}
+
+fn supplier_reference_card(
+    id: &str,
+    designation: &str,
+    revision: &str,
+    document: &str,
+    e1_mpa: f64,
+    xt_mpa: f64,
+    xc_mpa: f64,
+    yt_mpa: f64,
+    s12_mpa: f64,
+    note: &str,
+) -> MaterialCard {
+    let mut card = MaterialCard::new(MaterialIdentity {
+        id: id.into(),
+        supplier: "Toray".into(),
+        designation: designation.into(),
+        revision: revision.into(),
+    });
+
+    let mut add = |name: &str, value: f64, method: &str| {
+        card.set(
+            name,
+            PropertyValue::new(value, "MPa", PropertyAuthority::SupplierReference).with_source(
+                SourceReference {
+                    document: document.into(),
+                    revision: revision.into(),
+                    method: method.into(),
+                    note: note.into(),
+                },
+            ),
+        )
+        .expect("hard-coded supplier reference property is valid");
+    };
+
+    add("E1", e1_mpa, "ASTM D3039 tensile modulus");
+    add("XT", xt_mpa, "ASTM D3039 tensile strength");
+    add("XC", xc_mpa, "SACMA SRM 1R-94 compressive strength");
+    add("YT", yt_mpa, "ASTM D3039 90-degree tensile strength");
+    add("S12", s12_mpa, "ASTM D3518 in-plane shear strength");
+    card
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -340,6 +462,7 @@ impl AnalysisRequest {
             },
             missing,
             assumed: Vec::new(),
+            reference_only: Vec::new(),
         }
     }
 }
