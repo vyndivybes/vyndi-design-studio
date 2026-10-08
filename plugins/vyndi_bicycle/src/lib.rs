@@ -15,8 +15,8 @@ use ocs_plugin_api::ribbon::{
 };
 use vyndi_cae_engine::{ek75_hotspot_registry, ek75_m_down_tube_laminate, toray_supplier_reference_cards, AnalysisCase, AnalysisRequest, LoadCaseKind};
 use vyndi_geometry_engine::{
-    fork_offset_for, frame_centerline_study, geometry_for, reference_skeleton, wheel_envelope,
-    DomainError, FrameGeometry, FrameSession, FrameSize, FrameStateRecord, GeometryField,
+    fork_offset_for, frame_centerline_study, geometry_for, k75_profile_points, reference_skeleton,
+    wheel_envelope, DomainError, FrameGeometry, FrameSession, FrameSize, FrameStateRecord, GeometryField,
     ACTIVE_DEVELOPMENT_REV, FROZEN_GEOMETRY_BASELINE_REV, GEOMETRY_AUTHORITY_REV,
 };
 
@@ -72,6 +72,12 @@ impl CadModule for VyndiModule {
                             label: "Draw Ref",
                             icon: IconKind::Glyph("R"),
                             event: ModuleEvent::Command("VY_DRAW_REF".to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: "VY_DRAW_K75",
+                            label: "K75 Section",
+                            icon: IconKind::Glyph("K"),
+                            event: ModuleEvent::Command("VY_DRAW_K75".to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: "VY_DRAW_FRAME",
@@ -582,6 +588,20 @@ fn format_geometry(g: &FrameGeometry) -> String {
 }
 
 
+/// Convert the true K75 Kammtail section to ordinary host LINE commands.
+pub fn k75_preview_line_commands(samples_per_side: usize) -> Result<Vec<String>, DomainError> {
+    let points = k75_profile_points(samples_per_side)?;
+    Ok(points
+        .windows(2)
+        .map(|pair| {
+            format!(
+                "LINE {:.6},{:.6} {:.6},{:.6}",
+                pair[0][0], pair[0][1], pair[1][0], pair[1][1]
+            )
+        })
+        .collect())
+}
+
 /// Convert the pure reference skeleton into ordinary OpenCADStudio LINE commands.
 pub fn reference_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError> {
     let skeleton = reference_skeleton(g)?;
@@ -726,6 +746,27 @@ impl BuiltinPlugin for VyndiPlugin {
                 CommandLevel::Info => host.push_info(&reply.message),
                 CommandLevel::Output => host.push_output(&reply.message),
                 CommandLevel::Error => host.push_error(&reply.message),
+            }
+            return true;
+        }
+
+        if cmd.trim().eq_ignore_ascii_case("VY_DRAW_K75") {
+            let commands = match k75_preview_line_commands(48) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    host.push_error(&format!("VYNDI K75 section preview refused: {error}"));
+                    return true;
+                }
+            };
+            match run_lines_on_layer(host, "VYNDI_K75_SECTION", commands) {
+                Ok(handles) => {
+                    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
+                    host.push_output(&format!(
+                        "True K75 section preview created | entities={} | chord=62.0 mm | lateral_thickness=17.7 mm | lambda=0.75 | section placement relative to DT centreline remains OPEN",
+                        handles.len()
+                    ));
+                }
+                Err(error) => host.push_error(&format!("VYNDI K75 section preview failed: {error}")),
             }
             return true;
         }
