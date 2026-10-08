@@ -7,6 +7,8 @@ fn plugin_contract_is_vyndi_namespaced() {
 
     assert_eq!(manifest.id, "com.vayushastr.vyndi.bicycle");
     assert_eq!(manifest.name, "VYNDI Bicycle Design");
+    assert_eq!(manifest.version, "0.6.0");
+    assert_eq!(manifest.api_version.major, 7);
     assert!(manifest.command_prefixes.contains(&"VY_"));
     assert!(manifest.xdata_apps.contains(&"VYNDI_FRAME"));
 }
