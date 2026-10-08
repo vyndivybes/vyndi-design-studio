@@ -8,7 +8,7 @@ license = "GPL-3.0-only"
 repository = "vyndivybes/vyndi-design-studio"
 
 [opencad]
-api_version = 5
+api_version = 7
 rustc_version = "__RUSTC_VERSION__"
 acadrust_source = "__ACADRUST_SOURCE__"
 ribbon_order = 70
