@@ -8,7 +8,7 @@ mod persistence;
 use std::str::FromStr;
 use std::sync::Mutex;
 
-use ocs_plugin_api::host::{BuiltinPlugin, CommandRequest, Handle, HostApi, HostSettingValue, LayerConfig};
+use ocs_plugin_api::host::{codec, BuiltinPlugin, EntityType, Handle, HostApi, LayerConfig};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{
     CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef,
@@ -639,10 +639,64 @@ pub fn frame_line_commands(g: &FrameGeometry) -> Result<Vec<String>, DomainError
         .collect())
 }
 
-fn entity_handles(host: &dyn HostApi) -> Vec<Handle> {
-    host.document()
-        .entities()
-        .map(|entity| entity.common().handle)
+pub fn native_line_entities_from_commands(
+    commands: &[String],
+    layer: &str,
+) -> Result<Vec<EntityType>, String> {
+    if layer.trim().is_empty() {
+        return Err("layer name cannot be empty".to_string());
+    }
+
+    commands
+        .iter()
+        .map(|command| {
+            let mut tokens = command.split_whitespace();
+            let Some(kind) = tokens.next() else {
+                return Err("empty geometry command".to_string());
+            };
+            if !kind.eq_ignore_ascii_case("LINE") {
+                return Err(format!("unsupported generated entity command '{kind}'"));
+            }
+            let Some(start_text) = tokens.next() else {
+                return Err(format!("malformed LINE command '{command}'"));
+            };
+            let Some(end_text) = tokens.next() else {
+                return Err(format!("malformed LINE command '{command}'"));
+            };
+            if tokens.next().is_some() {
+                return Err(format!("malformed LINE command '{command}'"));
+            }
+
+            let parse_point = |text: &str| -> Result<[f64; 3], String> {
+                let values = text
+                    .split(',')
+                    .map(str::trim)
+                    .map(|value| {
+                        value
+                            .parse::<f64>()
+                            .map_err(|_| format!("invalid coordinate '{value}'"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let point = match values.as_slice() {
+                    [x, y] => [*x, *y, 0.0],
+                    [x, y, z] => [*x, *y, *z],
+                    _ => return Err(format!("invalid point '{text}'")),
+                };
+                if point.iter().any(|value| !value.is_finite()) {
+                    return Err(format!("non-finite point '{text}'"));
+                }
+                Ok(point)
+            };
+
+            let start = parse_point(start_text)?;
+            let end = parse_point(end_text)?;
+            let mut line = codec::Line::from_points(
+                codec::types::Vector3::new(start[0], start[1], start[2]),
+                codec::types::Vector3::new(end[0], end[1], end[2]),
+            );
+            line.common.layer = layer.to_string();
+            Ok(EntityType::Line(line))
+        })
         .collect()
 }
 
@@ -651,51 +705,20 @@ fn run_lines_on_layer(
     layer: &str,
     commands: Vec<String>,
 ) -> Result<Vec<Handle>, String> {
-    let previous = match host.system_variable("CLAYER") {
-        Some(HostSettingValue::Text(name)) => name,
-        _ => "0".to_string(),
-    };
-
     let _ = host.add_layer(LayerConfig {
         name: layer.to_string(),
         description: Some("VYNDI generated engineering geometry".to_string()),
         ..Default::default()
     });
-    host.set_system_variable("CLAYER", HostSettingValue::Text(layer.to_string()))
-        .map_err(|e| format!("cannot select layer {layer}: {e}"))?;
 
-    let result = (|| {
-        let mut created = Vec::new();
-        for line in commands {
-            let before = entity_handles(host);
-            match host.run_command(CommandRequest::Run { line }) {
-                Ok(outcome) if outcome.error.is_none() && outcome.added > 0 => {
-                    let mut added: Vec<_> = entity_handles(host)
-                        .into_iter()
-                        .filter(|handle| !before.iter().any(|existing| existing == handle))
-                        .collect();
-                    if added.is_empty() {
-                        return Err("host reported geometry creation but no new handle was found".to_string());
-                    }
-                    created.extend(added);
-                }
-                Ok(outcome) => {
-                    return Err(outcome
-                        .error
-                        .unwrap_or_else(|| format!("host command status={}", outcome.status)));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(created)
-    })();
-
-    let restore = host.set_system_variable("CLAYER", HostSettingValue::Text(previous));
-    match (result, restore) {
-        (Ok(created), Ok(_)) => Ok(created),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(format!("geometry created but previous layer could not be restored: {error}")),
+    let entities = native_line_entities_from_commands(&commands, layer)?;
+    host.push_undo("VYNDI generated geometry");
+    let handles = host.add_entities(entities);
+    if handles.is_empty() || handles.iter().any(|handle| handle.is_null()) {
+        return Err("host refused one or more native VYNDI line entities".to_string());
     }
+    host.set_dirty();
+    Ok(handles)
 }
 
 fn draw_persisted_frame(
@@ -715,7 +738,6 @@ fn draw_persisted_frame(
         return Err(error);
     }
 
-    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
     host.push_output(&format!(
         "VYNDI {size} E-K75 frame-centerline study created | entities={} | state_hash={} | ETT/STA closure residual={:.3} mm | DSS+ drop={:.1} mm governed | seatstay surface definition still pending | fork/front-end=CANDIDATE",
         handles.len(),
@@ -760,7 +782,6 @@ impl BuiltinPlugin for VyndiPlugin {
             };
             match run_lines_on_layer(host, "VYNDI_K75_SECTION", commands) {
                 Ok(handles) => {
-                    let _ = host.run_command(CommandRequest::Run { line: "ZOOM E".to_string() });
                     host.push_output(&format!(
                         "True K75 section preview created | entities={} | chord=62.0 mm | lateral_thickness=17.7 mm | lambda=0.75 | section placement relative to DT centreline remains OPEN",
                         handles.len()
