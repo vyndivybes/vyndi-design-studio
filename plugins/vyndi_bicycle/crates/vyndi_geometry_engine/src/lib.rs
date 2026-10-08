@@ -789,8 +789,8 @@ impl FrameSession {
             )));
         }
 
-        self.new_frame(state.size);
-        self.edit_many(&[
+        let mut candidate = FrameDesign::new(state.size);
+        for (field, value) in [
             (GeometryField::Stack, state.stack_mm),
             (GeometryField::Reach, state.reach_mm),
             (GeometryField::HeadTubeLength, state.head_tube_length_mm),
@@ -799,7 +799,10 @@ impl FrameSession {
             (GeometryField::EffectiveTopTube, state.effective_top_tube_mm),
             (GeometryField::Chainstay, state.chainstay_mm),
             (GeometryField::BbDrop, state.bb_drop_mm),
-        ])?;
+        ] {
+            candidate.edit(field, value)?;
+        }
+        self.current = Some(candidate);
         self.current.as_ref().ok_or(DomainError::NoActiveFrame)
     }
 
