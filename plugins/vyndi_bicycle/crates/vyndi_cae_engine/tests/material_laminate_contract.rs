@@ -19,7 +19,7 @@ fn identity_alone_never_makes_a_material_solver_ready() {
 
     assert_eq!(report.state, SolverReadiness::Blocked);
     assert!(report.missing.iter().any(|x| x.contains("E1")));
-    assert!(report.missing.iter().any(|x| x.contains("Xt")));
+    assert!(report.missing.iter().any(|x| x.contains("XT")));
 }
 
 #[test]
