@@ -816,11 +816,15 @@ impl BuiltinPlugin for VyndiPlugin {
                         return true;
                     }
                 };
-                if let Err(error) = session.restore_state(&state) {
-                    host.push_error(&format!("VYNDI regeneration refused: {error}"));
-                    return true;
+
+                if session.current().is_none() {
+                    if let Err(error) = session.restore_state(&state) {
+                        host.push_error(&format!("VYNDI regeneration refused: {error}"));
+                        return true;
+                    }
                 }
-                let design = session.current().expect("restored frame");
+
+                let design = session.current().expect("active or restored frame");
                 (
                     design.size,
                     design.working.clone(),
