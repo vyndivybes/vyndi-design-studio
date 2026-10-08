@@ -23,7 +23,7 @@ use vyndi_geometry_engine::{
 static MANIFEST: PluginManifest = PluginManifest {
     id: "com.vayushastr.vyndi.bicycle",
     name: "VYNDI Bicycle Design",
-    version: "0.6.0",
+    version: "0.6.1",
     description: "Bicycle-specific engineering workflows for VYNDI Design Studio.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
