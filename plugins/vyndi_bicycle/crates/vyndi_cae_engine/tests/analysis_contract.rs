@@ -16,7 +16,7 @@ fn standard_case_names_exist_without_inventing_load_magnitudes() {
 
 #[test]
 fn solver_request_is_blocked_until_all_engineering_inputs_are_governed() {
-    let request = AnalysisRequest::new("VEDM-301 Rev 5.3.8", LoadCaseKind::HeadTubeBraking);
+    let request = AnalysisRequest::new("VEDM-301 Rev 5.3.9 Candidate E-K75", LoadCaseKind::HeadTubeBraking);
     let report = request.solver_readiness();
 
     assert_eq!(report.state, SolverReadiness::Blocked);
