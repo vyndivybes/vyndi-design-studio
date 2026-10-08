@@ -4,7 +4,7 @@ use vyndi_cae_engine::{
 
 fn complete_evidence() -> AnalysisEvidence {
     AnalysisEvidence {
-        geometry_revision: Some("VEDM-301 Rev 5.3.8".into()),
+        geometry_revision: Some("VEDM-301 Rev 5.3.9 Candidate E-K75".into()),
         material_revision: Some("MAT-01".into()),
         laminate_revision: Some("LAM-01".into()),
         mesh_hash: Some("sha256:mesh".into()),
