@@ -927,9 +927,6 @@ impl BuiltinPlugin for VyndiPlugin {
 
             match run_lines_on_layer(host, "VYNDI_REFERENCE", commands) {
                 Ok(created) => {
-                    let _ = host.run_command(CommandRequest::Run {
-                        line: "ZOOM E".to_string(),
-                    });
                     host.push_output(&format!(
                         "VYNDI {size} CAD reference skeleton created | entities={} | layer=VYNDI_REFERENCE | tyre_radius=344.7 mm CANDIDATE | front_axle all-size release geometry pending",
                         created.len()
